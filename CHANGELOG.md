@@ -2,6 +2,29 @@
 
 All notable changes to mu are listed here. Versions follow [semantic versioning](https://semver.org).
 
+## 0.2.0 (2026-12-18)
+
+### Computer use
+- Agents can now work in desktop apps: open one, read its window, click and type, without taking over your mouse or keyboard. Off by default; turn it on in Settings and mu downloads the driver (Cua Driver, MIT) once.
+- Every app needs your approval first, on the same cards as other agent actions: once per app, and every time for launching an app or bringing a window to the front.
+- Agents can record a window and check the frames, to test an animation or a flow in a running app.
+
+### Motion
+- A new opt-in **Fluid** animation feel beside Crisp, Snappy and Instant: composer focus and the Send-to-Stop morph, a thinking wave that hands off to the first words, streamed words that fade in, message arrival, tool cards that expand and collapse, and open and close transitions for menus, dialogs, Settings and notices.
+- For every feel: the sessions sidebar, inspector and the Diff, Files and Live View drawers slide on a per-frame track. They reverse mid-slide, and the chat glides with them at a fixed width.
+- Animations follow your display's refresh rate, or 60 FPS if you prefer.
+
+### Chat
+- A message rail beside the transcript to jump between your prompts, with floating jump controls and a Latest button that shows when the agent is working.
+- When a reply ends on a yes/no offer, Tab fills "Yes, go ahead".
+
+### Agents and models
+- Agent Setup is a compact panel: grouped role menu, searchable model picker with custom ids, sliding effort control, and move left/right.
+- Project Lead: one lead role whose jobs adapt to the rest of the setup.
+- Claude stages use mu's approval cards.
+- The lead is told when a worker diff it reviews was cut short.
+- Redesigned provider shelf.
+
 ## 0.1.0 (2026-12-17)
 
 The first public release.
