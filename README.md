@@ -1,0 +1,87 @@
+<div align="center">
+
+<img src="docs/images/mu-logo.png" width="88" alt="mu logo">
+
+# mu
+
+**Run Claude Code, Codex, Gemini CLI and Pi side by side, in one calm desktop app.**
+
+[![Latest release](https://img.shields.io/github/v/release/gajishere/mu-releases?label=release&color=F75275&style=flat-square)](https://github.com/gajishere/mu-releases/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/gajishere/mu-releases/total?color=2b2b2b&style=flat-square)](https://github.com/gajishere/mu-releases/releases)
+[![Windows 10 / 11](https://img.shields.io/badge/Windows-10%20%7C%2011-2b2b2b?style=flat-square)](#requirements)
+[![License: MIT](https://img.shields.io/badge/license-MIT-2b2b2b?style=flat-square)](LICENSE)
+
+### [⬇ Download for Windows](https://github.com/gajishere/mu-releases/releases/latest)
+
+</div>
+
+<p align="center">
+  <img src="docs/images/chat.png" alt="mu: a finished run with its answer, a code block, the Steps checklist and a three-model chain in the composer" width="900">
+</p>
+
+mu is a native Windows app for directing coding agents. You pick the models, chain them (a lead, workers, a reviewer), point them at a project folder and watch the work happen: every command, every edit, every step, in one place. mu uses the agents' own command-line tools and your existing subscriptions, so there is no extra API bill and nothing to proxy.
+
+It is written in Rust on GPUI: one small native exe, no Electron, no browser runtime.
+
+## Highlights
+
+- **Every major agent in one window.** Claude Code, OpenAI Codex, Gemini CLI and Pi, with one-click switching. mu installs any of them for you, Node.js included.
+- **Model chains.** Put a lead, parallel workers and a reviewer in a row. Workers run in their own git worktrees, and the reviewer checks the diff before you see it.
+- **See the run, not just the reply.** A live Steps checklist and an Activity timeline sit at the end of the chat and scroll with it, so nothing covers the conversation.
+- **Questions with one-tap answers.** Agents ask with options and a recommended choice. When they end on a question, mu suggests a reply: **Tab** fills it, **Enter** sends.
+- **Change your mind.** Edit and resend any past prompt, Retry a failed turn, Regenerate the last answer, or revert the working tree to the checkpoint before a turn.
+- **Workspace built in.** Diff lens with stage, commit, push and pull request; file explorer with `path:line` links that jump straight to the line; PowerShell terminal tabs; a live browser view.
+- **Safe by default.** Shell commands and writes to protected files ask first. Bypass mode exists, is off, and says clearly what it does.
+- **Picks up where you left off.** Window size, the session you were in and your unsent drafts come back after a restart.
+
+<p align="center">
+  <img src="docs/images/setup.png" alt="mu's first-run screen: install Pi, Claude Code, Codex or Gemini CLI with one click" width="900">
+</p>
+
+## Install
+
+1. Download **`mu-setup-<version>-x64.exe`** from the [latest release](https://github.com/gajishere/mu-releases/releases/latest).
+2. Run it. It installs for your user only, so no administrator rights are needed, and adds mu to the Start menu.
+3. Open mu. If no agent CLI is installed yet, mu offers to install the ones you want (or all of them) and opens each one's sign-in.
+
+Prefer no installer? Each release also has a **`.zip`** with a portable `mu.exe`.
+
+> **"Windows protected your PC"?** mu is not code-signed yet, so SmartScreen may warn on first run. Click **More info → Run anyway**. Every release lists its files' SHA-256 so you can check what you downloaded.
+
+Updates: mu checks this page once a day. When a new version is out, the update button at the bottom left gets a dot; click it to open the release. Run the new installer over the old one; your sessions and settings stay.
+
+## Requirements
+
+- **Windows 10 or 11**, 64-bit.
+- **An account with at least one agent**: a Claude subscription (Claude Code), a ChatGPT plan (Codex), a Google account (Gemini CLI), or any provider Pi supports.
+- **Git** for checkpoints, worktrees and the diff lens. **GitHub CLI** (`gh`) is optional, for one-click pull requests.
+- Node.js is needed by the agent CLIs; mu installs it for you if it's missing.
+
+## Keyboard shortcuts
+
+| Shortcut | Action | | Shortcut | Action |
+|---|---|---|---|---|
+| `Ctrl + N` | New session | | `Ctrl + K` | Command palette |
+| `Ctrl + Tab` | Next session | | `Ctrl + F` | Find in chat |
+| `Ctrl + 1…9` | Jump to session | | `Ctrl + D` | Diff lens |
+| `Esc` / `Ctrl + .` | Stop the run | | `Ctrl + E` | Files |
+| `Ctrl + =` / `-` / `0` | Zoom | | `Ctrl + J` | Terminal |
+| `Ctrl + ,` | Settings | | `Ctrl + /` | All shortcuts |
+
+## Your data
+
+Sessions, settings and logs stay on your machine, in `%APPDATA%\mu\mu\config` (Settings → Keys & Config → Open config folder). Your prompts go only to the agent CLIs you run, under your own accounts. mu itself has no account, no telemetry and no server; it asks GitHub once a day whether a newer release exists.
+
+## Uninstall
+
+**Settings → Apps → Installed apps → mu → Uninstall**, or run `uninstall.exe` in mu's install folder. You choose whether to keep your sessions and settings.
+
+## Feedback
+
+Found a bug or want something? [Open an issue](https://github.com/gajishere/mu-releases/issues/new/choose). If mu crashed, attach `crash.log` from the data folder: it holds the error, not your prompts.
+
+This repository hosts mu's releases, documentation and issue tracker. See the [changelog](CHANGELOG.md) for what changed in each version.
+
+## License
+
+mu is released under the [MIT License](LICENSE). Third-party components are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Claude, Codex, Gemini and Pi are trademarks of their respective owners; mu is an independent project and is not affiliated with them.

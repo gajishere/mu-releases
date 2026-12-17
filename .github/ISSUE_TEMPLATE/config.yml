@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Problem with Claude Code, Codex, Gemini CLI or Pi itself
+    url: https://github.com/gajishere/mu-releases/blob/main/README.md#requirements
+    about: If the same problem happens when you run the CLI on its own in a terminal, report it to that tool's maintainers.
