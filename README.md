@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="docs/images/mu-logo.png" width="88" alt="mu logo">
+<img src="docs/images/mu-icon.png" width="88" alt="mu logo">
 
 # mu
 
