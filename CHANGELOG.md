@@ -2,6 +2,37 @@
 
 All notable changes to mu are listed here. Versions follow [semantic versioning](https://semver.org).
 
+## 0.3.0 (2026-12-23)
+
+### Research
+- Ask a question and mu drafts a plan you can edit, sends several read-only researchers out at once, and writes a report with contents and linked sources.
+- Choose the depth (quick, standard or deep) and where to look: the web, your project or only the sites you name.
+- mu opens the report's links and has a fresh agent compare its key claims with the sources.
+- Reports can hold charts, are saved in your project's `reports` folder and can be saved as PDF. Automations can run Research on a schedule.
+
+### Chat
+- A **Chat** side beside Code, for questions that don't need a project: one model with web search and a calculator. It can't read or change your files. "Continue in a project" turns a chat into a coding session.
+- Math is drawn properly in every session.
+- Ask how something in your project works and the answer opens with a **code map**: numbered steps that open the code at the right line.
+- Every session opens at its newest message, and text you hadn't sent survives a restart.
+
+### Agents and models
+- Workers can run in the background while you keep talking to the lead.
+- Hand a session to another lead model in the middle of the work, with its context.
+- The context gauge shows the real size of the latest request, and automatic compacting can have its own limit for each model.
+- New Claude models show up without a mu update.
+- A stopped run no longer loses your message, and Claude carries on with a recap when its saved conversation is missing.
+
+### Phone app (Android)
+- **Settings → Safety → Phone app (Mu Mobile)** connects an Android phone to mu over an end-to-end encrypted link. It is off until you turn it on.
+- The redesigned app opens on your sessions, with search, usage limits, changed files and approvals. A phone can only approve a command it was shown in full.
+- Turning it on shows two codes to scan: one downloads the app, the other pairs your phone. The app file is also attached to this release.
+
+### Look and speed
+- A floating sidebar with a project filter and full session titles. Inter and Geist Mono are the default fonts.
+- A new **Spatial** animation feel: menus and dialogs grow from the button that opened them. Crisp and Snappy are now part of **Fluid**.
+- Long chats, switching sessions and animations take much less work to draw.
+
 ## 0.2.0 (2026-12-18)
 
 ### Computer use
