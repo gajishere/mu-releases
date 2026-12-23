@@ -4,7 +4,7 @@
 
 # mu
 
-**Run Claude Code, Codex, Gemini CLI and Pi side by side, in one calm desktop app.**
+**Run Claude Code, Codex, Gemini CLI, Grok and Pi side by side, in one calm desktop app.**
 
 [![Latest release](https://img.shields.io/github/v/release/gajishere/mu-releases?label=release&color=F75275&style=flat-square)](https://github.com/gajishere/mu-releases/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/gajishere/mu-releases/total?color=2b2b2b&style=flat-square)](https://github.com/gajishere/mu-releases/releases)
@@ -25,11 +25,13 @@ It is written in Rust on GPUI: one small native exe, no Electron, no browser run
 
 ## Highlights
 
-- **Every major agent in one window.** Claude Code, OpenAI Codex, Gemini CLI and Pi, with one-click switching. mu installs any of them for you, Node.js included.
+- **Every major agent in one window.** Claude Code, OpenAI Codex, Gemini CLI, Grok and Pi, with one-click switching. mu can install them for you, Node.js included.
 - **Model chains.** Put a lead, parallel workers and a reviewer in a row. Workers run in their own git worktrees, and the reviewer checks the diff before you see it.
+- **Neko, a cat that does jobs.** A pixel cat on your desktop waits for other apps, runs commands and hands work to your sessions, at set times if you like. You approve the plan once.
 - **Research with sources.** mu drafts a plan you can edit, sends several read-only researchers out at once and writes a report whose links and key claims are checked.
 - **Chat when you don't need a project.** One model with web search and a calculator that can't touch your files. Turn a chat into a coding session any time.
 - **Code maps.** Ask how something works and the answer opens with numbered steps that open the code at the right line.
+- **Pictures and videos in the chat.** Agents show you screenshots, renders and clips, and can make pictures with your GPT, Gemini or Grok plan.
 - **Your sessions on your phone.** An optional Android app to follow runs, reply and approve commands over an end-to-end encrypted link.
 - **See the run, not just the reply.** A live Steps checklist and an Activity timeline sit at the end of the chat and scroll with it, so nothing covers the conversation.
 - **Questions with one-tap answers.** Agents ask with options and a recommended choice. When they end on a question, mu suggests a reply: **Tab** fills it, **Enter** sends.
@@ -54,12 +56,12 @@ Prefer no installer? Each release also has a **`.zip`** with a portable `mu.exe`
 
 > **"Windows protected your PC"?** mu is not code-signed yet, so SmartScreen may warn on first run. Click **More info → Run anyway**. Every release lists its files' SHA-256 so you can check what you downloaded.
 
-Updates: mu checks this page once a day. When a new version is out, the update button at the bottom left gets a dot; click it to open the release. Run the new installer over the old one; your sessions and settings stay.
+Updates: mu checks this page once a day. When a new version is out, the update button at the bottom left gets a dot; click it to open the release. Let running sessions finish, then run the new installer over the old one. If mu is still open, the installer asks to close it. Your sessions and settings stay.
 
 ## Requirements
 
 - **Windows 10 or 11**, 64-bit.
-- **An account with at least one agent**: a Claude subscription (Claude Code), a ChatGPT plan (Codex), a Google account (Gemini CLI), or any provider Pi supports.
+- **An account with at least one agent**: a Claude subscription (Claude Code), a ChatGPT plan (Codex), a Google account (Gemini CLI), a Grok sign-in (SuperGrok or X Premium+ recommended; the free plan has small limits), or any provider Pi supports.
 - **Git** for checkpoints, worktrees and the diff lens. **GitHub CLI** (`gh`) is optional, for one-click pull requests.
 - Node.js is needed by the agent CLIs; mu installs it for you if it's missing.
 
@@ -90,4 +92,4 @@ This repository hosts mu's releases, documentation and issue tracker. See the [c
 
 ## License
 
-mu is released under the [MIT License](LICENSE). Third-party components are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Claude, Codex, Gemini and Pi are trademarks of their respective owners; mu is an independent project and is not affiliated with them.
+mu is released under the [MIT License](LICENSE). Third-party components are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Claude, Codex, Gemini, Grok and Pi are trademarks of their respective owners; mu is an independent project and is not affiliated with them.

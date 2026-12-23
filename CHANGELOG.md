@@ -2,6 +2,39 @@
 
 All notable changes to mu are listed here. Versions follow [semantic versioning](https://semver.org).
 
+## 0.4.0 (2026-12-23)
+
+### Neko
+- A small pixel cat that lives on your desktop, outside mu. Tell it what you want done, approve the plan once, and it works through it: wait for another app, run a command, ask a mu session, check the result, restart mu, notify you or put the PC to sleep.
+- Off until you turn it on: click **Bots** in the sidebar and switch on **Show on the desktop**. Bots then start with Windows and keep working while mu is closed.
+- Jobs can repeat at set times. Waiting uses no AI at all.
+- Make several bots, each with its own name, coat, model, effort and rules. Pin them to the sidebar to open their chat.
+- Commands that can delete something are marked, and Stop names the job it stops.
+
+### Grok
+- Connect Grok in **Settings → Providers & CLIs** by signing in through your browser, and use its models like any other. A SuperGrok or X Premium+ plan is recommended; the free plan has small limits. mu never uses a paid API key unless you allow it.
+- Once Grok is connected, any agent can search posts on X and link to them. This is new, and has had little testing on the free plan.
+- Usage limits on the desktop show your Grok plan.
+
+### Pictures and videos
+- Pictures and videos show right in the conversation, with a large view. Agents can show you screenshots, renders and clips.
+- Ask any agent for a picture: mu makes it with your GPT, Gemini or Grok plan.
+
+### mu in the background
+- Closing the window now keeps mu and its runs going behind an icon beside the clock. To quit, right-click the icon and choose **Quit mu**. To make closing the window quit mu as before, turn off **Settings → Safety → Keep running when closed**. Bots run separately: turn them off in **Bots**.
+- Notifications carry mu's name and icon, and clicking one opens its session.
+
+### Smaller improvements
+- The mouse wheel glides instead of jumping.
+- Wide tables scroll sideways, and **Copy table** pastes into a spreadsheet as cells.
+- Shift+Enter in a numbered list continues the numbers.
+- Workers stay visible in Activity after the lead is done, and waiting workers are no longer counted as running.
+- Softer shadows in light mode.
+
+### Fixes
+- Pressing Enter with the cursor in the middle of a message no longer splits it with a line break.
+- The Chat icon shows again when the text beside it is long.
+
 ## 0.3.0 (2026-12-23)
 
 ### Research
