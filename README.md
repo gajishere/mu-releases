@@ -30,7 +30,7 @@ It is written in Rust on GPUI: one small native exe, no Electron, no browser run
 - **Neko, a cat that does jobs.** A pixel cat on your desktop waits for other apps, runs commands and hands work to your sessions, at set times if you like. You approve the plan once.
 - **Research with sources.** mu drafts a plan you can edit, sends several read-only researchers out at once and writes a report whose links and key claims are checked.
 - **Chat when you don't need a project.** One model with web search and a calculator that can't touch your files. Turn a chat into a coding session any time.
-- **Code maps.** Ask how something works and the answer opens with numbered steps that open the code at the right line.
+- **Code maps.** Ask how something works and the answer opens with numbered steps that open the code at the right line. Plans and workflows get a map too.
 - **Pictures and videos in the chat.** Agents show you screenshots, renders and clips, and can make pictures with your GPT, Gemini or Grok plan.
 - **Your sessions on your phone.** An optional Android app to follow runs, reply and approve commands over an end-to-end encrypted link.
 - **See the run, not just the reply.** A live Steps checklist and an Activity timeline sit at the end of the chat and scroll with it, so nothing covers the conversation.

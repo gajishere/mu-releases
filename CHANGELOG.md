@@ -2,6 +2,14 @@
 
 All notable changes to mu are listed here. Versions follow [semantic versioning](https://semver.org).
 
+## 0.5.1 (2026-12-24)
+
+### Fixes
+- Minimize, maximize and close work on the first click. Since 0.3.0 they stopped responding when the mouse had been still for a moment. Dragging the window by the top bar had the same problem.
+
+### New
+- Ask for a plan or a workflow and the answer holds a map: numbered steps, what leads to what, and one line on each. This works in chats too, and is tested with Claude only so far.
+
 ## 0.5.0 (2026-12-24)
 
 ### Faster, with fewer tokens
