@@ -2,6 +2,20 @@
 
 All notable changes to mu are listed here. Versions follow [semantic versioning](https://semver.org).
 
+## 0.5.2 (2026-12-25)
+
+### New
+- **Check the work.** mu runs your project's own tests and shows beside the changes what passed or failed. If the agent was working on a page on your PC, you also get a picture of it. Press the button in the side panel or type `/check`. `/check with <command>` picks the command, and **Check each time the agent finishes** does it for you.
+- **Continue after a usage limit.** When a limit is used up, mu waits for it to reset and then carries on, as long as mu is open. **Stop** ends the wait. This is tested with a simulated Claude limit only so far.
+- **Free up space** in **Settings → Keys & Config** removes folders left behind by old workers and by mu's browser. Work that was never added to your project stays unless you delete it yourself.
+
+### Better
+- The warning that a limit may run out is now a small alert that opens to show when, instead of a coloured line of text.
+- Computer use has a newer driver (Cua Driver 0.85.0). mu downloads it once after the update if computer use is on.
+
+### Fixes
+- Computer use refuses a call that names two apps or windows, so approval for one can't reach the other. Clicking a spot on the whole desktop now asks for whole-screen approval.
+
 ## 0.5.1 (2026-12-24)
 
 ### Fixes

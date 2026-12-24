@@ -36,10 +36,11 @@ It is written in Rust on GPUI: one small native exe, no Electron, no browser run
 - **See the run, not just the reply.** A live Steps checklist and an Activity timeline sit at the end of the chat and scroll with it, so nothing covers the conversation.
 - **Questions with one-tap answers.** Agents ask with options and a recommended choice. When they end on a question, mu suggests a reply: **Tab** fills it, **Enter** sends.
 - **Change your mind.** Edit and resend any past prompt, Retry a failed turn, Regenerate the last answer, or revert the working tree to the checkpoint before a turn.
+- **Proof, not promises.** Press **Check the work** and mu runs your project's own tests and shows what passed or failed beside the changes.
 - **Workspace built in.** Diff lens with stage, commit, push and pull request; file explorer with `path:line` links that jump straight to the line; PowerShell terminal tabs; a live browser view.
 - **Safe by default.** Shell commands and writes to protected files ask first. Bypass mode exists, is off, and says clearly what it does.
 - **Light on tokens.** Lean Claude mode sends Claude only what coding needs, and Claude is ready before your first message. Turn it off to use your own Claude skills and MCP servers everywhere.
-- **Picks up where you left off.** Running work continues after a restart or a dropped connection, and mu offers to continue it after a crash. Your window, session and unsent drafts come back too.
+- **Picks up where you left off.** Running work continues after a restart, a dropped connection or a used-up usage limit, and mu offers to continue it after a crash. Your window, session and unsent drafts come back too.
 
 <p align="center">
   <img src="docs/images/setup.png" alt="mu's first-run screen: install Pi, Claude Code, Codex, Gemini CLI or Grok with one click" width="900">
