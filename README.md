@@ -38,7 +38,8 @@ It is written in Rust on GPUI: one small native exe, no Electron, no browser run
 - **Change your mind.** Edit and resend any past prompt, Retry a failed turn, Regenerate the last answer, or revert the working tree to the checkpoint before a turn.
 - **Workspace built in.** Diff lens with stage, commit, push and pull request; file explorer with `path:line` links that jump straight to the line; PowerShell terminal tabs; a live browser view.
 - **Safe by default.** Shell commands and writes to protected files ask first. Bypass mode exists, is off, and says clearly what it does.
-- **Picks up where you left off.** Window size, the session you were in and your unsent drafts come back after a restart.
+- **Light on tokens.** Lean Claude mode sends Claude only what coding needs, and Claude is ready before your first message. Turn it off to use your own Claude skills and MCP servers everywhere.
+- **Picks up where you left off.** Running work continues after a restart or a dropped connection, and mu offers to continue it after a crash. Your window, session and unsent drafts come back too.
 
 <p align="center">
   <img src="docs/images/setup.png" alt="mu's first-run screen: install Pi, Claude Code, Codex or Gemini CLI with one click" width="900">
@@ -72,6 +73,7 @@ Updates: mu checks this page once a day. When a new version is out, the update b
 | `Ctrl + N` | New session | | `Ctrl + K` | Command palette |
 | `Ctrl + Tab` | Next session | | `Ctrl + F` | Find in chat |
 | `Ctrl + 1…9` | Jump to session | | `Ctrl + D` | Diff lens |
+| `Ctrl + Shift + J` | Next session waiting for you | | | |
 | `Esc` / `Ctrl + .` | Stop the run | | `Ctrl + E` | Files |
 | `Ctrl + =` / `-` / `0` | Zoom | | `Ctrl + J` | Terminal |
 | `Ctrl + ,` | Settings | | `Ctrl + /` | All shortcuts |

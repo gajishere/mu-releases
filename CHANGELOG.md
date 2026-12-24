@@ -2,6 +2,28 @@
 
 All notable changes to mu are listed here. Versions follow [semantic versioning](https://semver.org).
 
+## 0.5.0 (2026-12-24)
+
+### Faster, with fewer tokens
+- Claude is ready before you send your first message, and stays open between messages.
+- **Lean Claude mode** (on by default) sends Claude only the coding tools, a short system prompt and the MCP servers set up in mu. In our test, "hi" took about 13,000 tokens. Your `CLAUDE.md` still applies, and a chat where you run a `/skill` keeps everything.
+- With lean mode on, Claude does not see your own MCP servers, skills and helper agents in other chats. To get them back, turn off **Settings → Providers → Lean Claude mode**.
+
+### Sessions that carry on
+- After a restart you chose, mu continues what was running. After a crash, it offers **Continue**.
+- Runs recover from a dropped connection or an agent that crashed. This is untested with Grok.
+
+### New
+- **Ctrl+Shift+J** jumps to the next session that waits for your answer or approval.
+- Usage limits warn you when, at the current pace, a limit runs out before it resets.
+- List ignored files in `.worktreeinclude` and workers get them in their own copies of the project.
+- Comment on lines in the changes review and send all comments to the agent together, or show only the last turn's changes.
+- **Pick element** in the Live View attaches a picture, the HTML and the styles of what you click.
+
+### Fixes
+- Approve and Deny work on the first click.
+- With approvals on, a Claude tool call that mu cannot check is now refused. Before, it could run.
+
 ## 0.4.0 (2026-12-23)
 
 ### Neko
