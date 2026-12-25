@@ -2,6 +2,23 @@
 
 All notable changes to mu are listed here. Versions follow [semantic versioning](https://semver.org).
 
+## 0.5.5 (2026-12-25)
+
+### Fixes
+- **mu starts on every PC.** Earlier versions could quit right after opening on any PC other than the one they were built on.
+- **Claude's web search works when mu asks before commands.** It used to be refused without a word. Now searches run like other read-only tools, and opening a web page shows an approval card.
+- The phone app no longer falls behind on a slow connection.
+
+### Faster and lighter
+- **The window opens about 12 times faster.** Getting to a working mu takes about half as long as before.
+- **Saving writes only what changed**, about 4 KB for a small change instead of the whole history.
+- **Claude with computer use starts with a much smaller first message**: about 14,000 tokens instead of 42,000 in our test. It loads the computer tools when it needs them.
+- **Live View and pasted pictures give their memory back.** After 400 Live View pictures, mu used 177 MB instead of 2.2 GB.
+- **The changes panel and long session lists stay quick**, also with hundreds of changed files or sessions.
+- **A connected phone uses almost no data while nothing happens**: 0.06 to 8 MB an hour instead of 119.
+
+> **Going back to an older version?** Quit mu from the tray first, so your latest changes are written where older versions look for them.
+
 ## 0.5.4 (2026-12-25)
 
 ### New

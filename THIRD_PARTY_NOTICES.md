@@ -12,6 +12,9 @@ mu's UI is built on `gpui-pre` (a packaging of Zed's GPUI) and `gpui-kit` / `gpu
 NOTICE file. The full license text is included in the crate sources, for example
 `gpui-pre-0.3.15/LICENSE-APACHE`.
 
+Two of those crates are kept in this repository with changes (listed above `[patch.crates-io]` in `Cargo.toml`),
+each with its license: `vendor/gpui-pre/LICENSE-APACHE` and `vendor/gpui-pre-windows/LICENSE-APACHE`.
+
 ## Lucide icons (ISC and MIT), via gpui-kit-assets
 
 The icon set bundled by `gpui-kit-assets` 0.12.0 is Lucide. Its `LICENSE-LUCIDE` reads:
