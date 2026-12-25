@@ -1933,6 +1933,29 @@ mod tests {
 /// Splits a user-typed flag string like `--model "my model" --x 'a b'` into arguments.
 /// Double and single quotes group; a backslash escapes a quote (or backslash) inside or outside
 /// quotes; any other backslash is kept (Windows paths).
+/// What `bin --help` prints, asked once per binary path per app run (no model request).
+/// `None` when it could not be asked (spawn failure or hang); that is not remembered.
+pub(crate) async fn cli_help(bin: &str) -> Option<String> {
+    static CACHE: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, String>>> =
+        std::sync::OnceLock::new();
+    let cache = CACHE.get_or_init(Default::default);
+    if let Some(known) = cache.lock().ok().and_then(|c| c.get(bin).cloned()) {
+        return Some(known);
+    }
+    let mut cmd = build_cli_command(bin);
+    cmd.arg("--help")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .kill_on_drop(true);
+    let out = tokio::time::timeout(std::time::Duration::from_secs(10), cmd.output()).await.ok()?.ok()?;
+    let help = String::from_utf8_lossy(&out.stdout).into_owned();
+    if let Ok(mut c) = cache.lock() {
+        c.insert(bin.to_string(), help.clone());
+    }
+    Some(help)
+}
+
 pub fn split_cli_flags(s: &str) -> Vec<String> {
     let (mut out, mut cur) = (Vec::new(), String::new());
     let (mut quote, mut has_tok) = (None::<char>, false);

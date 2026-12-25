@@ -2,6 +2,13 @@
 
 All notable changes to mu are listed here. Versions follow [semantic versioning](https://semver.org).
 
+## 0.5.6 (2026-12-25)
+
+### Fixes
+- **Gemini CLI can't change files in Plan mode or in read-only steps.** mu used to rely on your Gemini CLI settings there. Now it takes away the tools that write files or run commands, and doesn't start a Gemini CLI too old for that.
+- Neko starts Claude without telemetry, like the rest of mu.
+- The installer puts mu's licence files next to the app.
+
 ## 0.5.5 (2026-12-25)
 
 ### Fixes

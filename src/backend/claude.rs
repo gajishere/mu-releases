@@ -104,30 +104,10 @@ async fn start_hook(
     Ok((settings, server))
 }
 
-/// Whether `bin` understands `--system-prompt-snapshot`, asked once per binary path per app run
-/// via `--help` (no model request). An older CLI rejects unknown options, so never send it blind.
+/// Whether `bin` understands `--system-prompt-snapshot`. An older CLI rejects unknown options, so
+/// never send it blind.
 async fn claude_supports_snapshot(bin: &str) -> bool {
-    static CACHE: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, bool>>> =
-        std::sync::OnceLock::new();
-    let cache = CACHE.get_or_init(Default::default);
-    if let Some(known) = cache.lock().ok().and_then(|c| c.get(bin).copied()) {
-        return known;
-    }
-    let mut cmd = build_cli_command(bin);
-    cmd.arg("--help")
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .kill_on_drop(true);
-    let supported = match tokio::time::timeout(Duration::from_secs(10), cmd.output()).await {
-        Ok(Ok(out)) => help_supports_snapshot(&String::from_utf8_lossy(&out.stdout)),
-        // Could not ask (spawn failure or hang): don't cache, the stage spawn will report it.
-        _ => return false,
-    };
-    if let Ok(mut c) = cache.lock() {
-        c.insert(bin.to_string(), supported);
-    }
-    supported
+    super::cli_help(bin).await.is_some_and(|help| help_supports_snapshot(&help))
 }
 
 /// File-editing tools denied to a delegating Lead when `orchestration.enforce_delegation` is on.

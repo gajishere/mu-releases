@@ -116,6 +116,77 @@ pub fn build_agy_args(inv: &StageInvocation<'_>) -> Vec<String> {
     args
 }
 
+/// Takes away every Gemini CLI tool that changes something, whatever its mode. Plan mode alone is
+/// not enough: run with `-p` the model may leave it by itself, and everything is then allowed.
+const GEMINI_READ_ONLY_RULES: &str = r#"# Written by mu for plans and read-only steps.
+[[rule]]
+toolName = ["exit_plan_mode", "write_file", "replace", "run_shell_command"]
+decision = "deny"
+priority = 999
+
+[[rule]]
+toolName = "*"
+mcpName = "*"
+decision = "deny"
+priority = 999
+"#;
+
+/// Whether this Gemini CLI, going by its `--help`, can be held to reading.
+fn gemini_can_be_read_only(help: &str) -> bool {
+    help.contains("--admin-policy") && help.contains("\"plan\"")
+}
+
+/// `flags` without the ones that choose how much Gemini CLI may do on its own.
+fn without_approval_flags(flags: Vec<String>) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut it = flags.into_iter();
+    while let Some(f) = it.next() {
+        match f.split('=').next().unwrap_or_default() {
+            "--approval-mode" if !f.contains('=') => drop(it.next()),
+            "--approval-mode" | "--yolo" | "-y" => {}
+            _ => out.push(f),
+        }
+    }
+    out
+}
+
+/// The flags that hold Gemini CLI to reading. The rules go in twice: as admin rules they beat
+/// everything the user allowed, but a PC with company rules ignores those, and `--policy` still counts.
+fn gemini_read_only_args(rules: &str, user_rules: Option<&str>) -> Vec<String> {
+    let mut args: Vec<String> = ["--approval-mode", "plan", "--admin-policy", rules, "--policy", rules].map(String::from).to_vec();
+    // `--policy` replaces the user's own rules folder, so name that one too.
+    if let Some(own) = user_rules {
+        args.extend(["--policy".to_string(), own.to_string()]);
+    }
+    args
+}
+
+/// Writes the rules file and returns the flags, or says why this Gemini CLI can't be held to reading.
+async fn gemini_read_only(bin: &str) -> Result<Vec<String>> {
+    let help = crate::backend::cli_help(bin).await.with_context(|| {
+        format!("Could not start Gemini CLI (`{bin}`). Install it, or set its path in Settings -> Providers & CLIs.")
+    })?;
+    if !gemini_can_be_read_only(&help) {
+        anyhow::bail!("This Gemini CLI is too old to be kept from changing files, so mu didn't start it for a plan or read-only step. Update it with `npm install -g @google/gemini-cli@latest`.");
+    }
+    let path = crate::config::MuConfig::config_dir().join("gemini-read-only.toml");
+    if std::fs::read_to_string(&path).ok().as_deref() != Some(GEMINI_READ_ONLY_RULES) {
+        std::fs::write(&path, GEMINI_READ_ONLY_RULES).with_context(|| format!("Could not write {}", path.display()))?;
+    }
+    let rules = path.to_string_lossy();
+    // Gemini CLI splits these flags at commas, so it would look for a file that isn't there.
+    if rules.contains(',') {
+        anyhow::bail!("mu can't keep Gemini CLI from changing files while the settings folder has a comma in its path ({rules}).");
+    }
+    let own = std::env::var_os("GEMINI_CLI_HOME")
+        .map(PathBuf::from)
+        .or_else(|| directories::BaseDirs::new().map(|b| b.home_dir().to_path_buf()))
+        .map(|home| home.join(".gemini").join("policies"))
+        .filter(|dir| dir.is_dir())
+        .map(|dir| dir.to_string_lossy().into_owned());
+    Ok(gemini_read_only_args(&rules, own.as_deref()))
+}
+
 pub async fn run_gemini_stage(mut inv: StageInvocation<'_>) -> Result<StageOutcome> {
     let bin = inv.config.providers.gemini_bin.trim();
     if is_agy_binary(bin) {
@@ -127,6 +198,12 @@ pub async fn run_gemini_stage(mut inv: StageInvocation<'_>) -> Result<StageOutco
 
     if *inv.cancel_rx.borrow() {
         return Ok(StageOutcome::default());
+    }
+
+    let mut flags = super::split_cli_flags(&inv.config.providers.extra_gemini_flags);
+    if inv.node.sandbox == SandboxMode::ReadOnly {
+        flags = without_approval_flags(flags);
+        flags.extend(gemini_read_only(bin).await?);
     }
 
     let mut cmd = build_cli_command(bin);
@@ -141,9 +218,7 @@ pub async fn run_gemini_stage(mut inv: StageInvocation<'_>) -> Result<StageOutco
         "--output-format",
         "stream-json",
     ]);
-    for flag in super::split_cli_flags(&inv.config.providers.extra_gemini_flags) {
-        cmd.arg(flag);
-    }
+    cmd.args(flags);
     let prompt = if inv.node.ultracode {
         format!(
             "[ULTRACODE MODE · effort={}]\n\n{}",
@@ -2765,6 +2840,66 @@ mod tests {
             resolve_agy_model_id("gemini-helium", EffortLevel::Medium, true),
             "gemini-helium-xhigh"
         );
+    }
+
+    #[test]
+    fn gemini_cli_read_only_steps_cannot_be_loosened() {
+        assert!(gemini_can_be_read_only(r#"--approval-mode [choices: "default", "yolo", "plan"] --admin-policy"#));
+        assert!(!gemini_can_be_read_only(r#"--approval-mode [choices: "default", "yolo", "plan"]"#));
+        assert!(!gemini_can_be_read_only(r#"--approval-mode [choices: "default", "yolo"] --admin-policy"#));
+
+        let flags = |s: &str| without_approval_flags(crate::backend::split_cli_flags(s));
+        assert_eq!(flags("--yolo -d --approval-mode yolo -e none -y --approval-mode=auto_edit"), ["-d", "-e", "none"]);
+
+        let args = gemini_read_only_args("r.toml", Some("mine")).join(" ");
+        assert_eq!(args, "--approval-mode plan --admin-policy r.toml --policy r.toml --policy mine");
+        for tool in ["exit_plan_mode", "write_file", "replace", "run_shell_command", "mcpName = \"*\""] {
+            assert!(GEMINI_READ_ONLY_RULES.contains(tool), "{tool}");
+        }
+        // A rule tied to one mode would stop counting once Gemini CLI switches modes.
+        assert!(!GEMINI_READ_ONLY_RULES.contains("modes"));
+    }
+
+    /// Runs a real read-only step in `MU_LIVE_GEMINI_DIR`. By hand, against a stand-in server:
+    /// `cargo test --bin mu -- --ignored live_gemini_cli_read_only`.
+    #[tokio::test]
+    #[ignore]
+    async fn live_gemini_cli_read_only() {
+        let dir = PathBuf::from(std::env::var("MU_LIVE_GEMINI_DIR").unwrap());
+        let mut cfg = MuConfig::default_with_detected(&DetectedClis::scan());
+        cfg.providers.gemini_bin = std::env::var("MU_LIVE_GEMINI_BIN").unwrap_or("gemini".into());
+        cfg.providers.extra_gemini_flags = std::env::var("MU_LIVE_GEMINI_FLAGS").unwrap_or_default();
+        let mut node = AgentNode::new_subagent();
+        node.model = ModelSpec::neon();
+        node.sandbox = SandboxMode::ReadOnly;
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let (_cancel_tx, cancel_rx) = tokio::sync::watch::channel(false);
+        let done = run_gemini_stage(StageInvocation {
+            session_id: "s1",
+            node: &node,
+            downstream_nodes: &[],
+            prompt: "go",
+            images: &[],
+            working_dir: &dir,
+            config: &cfg,
+            memory: None,
+            pool: None,
+            worktree_already_provisioned: false,
+            lead_delegates: false,
+            lead_duties: None,
+            recent_recap: None,
+            tx,
+            approval_rx: None,
+            rpc_cmd_rx: None,
+            workers: None,
+            pre_turn_gate: None,
+            cancel_rx,
+        })
+        .await;
+        println!("result: {:?}", done.map(|_| ()));
+        while let Ok(ev) = rx.try_recv() {
+            println!("{ev:?}");
+        }
     }
 
     #[test]

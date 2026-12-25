@@ -20,14 +20,14 @@ mu is a GUI app: double-click `mu.exe` (or a shortcut); do not launch it from a 
 
 ### Who asks for what
 
-This is what happens in a build session with **Bypass** off and the default settings. Plan mode and read-only stages don't change files, except that mu can't enforce this for Gemini CLI.
+This is what happens in a build session with **Bypass** off and the default settings. Plan mode and read-only stages don't change files.
 
 | Agent | Shell commands | Writes to protected files | What enforces it |
 |---|---|---|---|
 | Pi | mu asks | mu asks | mu's extension inside Pi |
 | Claude Code | mu asks | mu asks | a hook mu loads into Claude Code |
 | Antigravity (`agy`) | mu asks | mu asks | mu, through `agy`'s own approval requests |
-| Gemini CLI (`gemini`) | Gemini CLI's own rules | not guarded by mu | your Gemini CLI settings; mu passes no approval or sandbox flags |
+| Gemini CLI (`gemini`) | Gemini CLI's own rules | not guarded by mu | your Gemini CLI settings; mu passes no approval or sandbox flags, except in plans and read-only stages, where it takes away the tools that write files, run commands or reach MCP servers |
 | Codex | run without asking, inside Codex's sandbox | not guarded by mu | Codex's `workspace-write` sandbox |
 | Grok | refused when Grok would have to ask | not guarded by mu | Grok's *accept edits* mode |
 
