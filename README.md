@@ -21,7 +21,7 @@
 
 mu is a native Windows app for directing coding agents. You pick the models, chain them (a lead, workers, a reviewer), point them at a project folder and watch the work happen: every command, every edit, every step, in one place. mu uses the agents' own command-line tools and your existing subscriptions, so there is no extra API bill and nothing to proxy.
 
-It is written in Rust on GPUI: one small native exe, no Electron, no browser runtime.
+It is open source, written in Rust on GPUI: one native exe, no Electron, no browser runtime.
 
 ## Highlights
 
@@ -38,7 +38,7 @@ It is written in Rust on GPUI: one small native exe, no Electron, no browser run
 - **Change your mind.** Edit and resend any past prompt, Retry a failed turn, Regenerate the last answer, or revert the working tree to the checkpoint before a turn.
 - **Proof, not promises.** Press **Check the work** and mu runs your project's own tests and shows what passed or failed beside the changes.
 - **Workspace built in.** Diff lens with stage, commit, push and pull request; file explorer with `path:line` links that jump straight to the line; PowerShell terminal tabs; a live browser view.
-- **Safe by default.** Shell commands and writes to protected files ask first. Bypass mode exists, is off, and says clearly what it does.
+- **You stay in charge.** With Claude, Pi and Antigravity (`agy`), shell commands and writes to protected files ask first. Codex, Gemini CLI and Grok follow their own limits instead: [who asks for what](docs/guide.md#who-asks-for-what). Bypass mode, which turns the asking off, is off until you choose it.
 - **Light on tokens.** Lean Claude mode sends Claude only what coding needs, and Claude is ready before your first message. Turn it off to use your own Claude skills and MCP servers everywhere.
 - **Picks up where you left off.** Running work continues after a restart, a dropped connection or a used-up usage limit, and mu offers to continue it after a crash. Your window, session and unsent drafts come back too.
 
@@ -81,7 +81,18 @@ Updates: mu checks this page once a day. When a new version is out, the update b
 
 ## Your data
 
-Sessions, settings and logs stay on your machine, in `%APPDATA%\mu\mu\config` (Settings → Keys & Config → Open config folder). Your prompts go only to the agent CLIs you run, under your own accounts. mu itself has no account, no telemetry and no server; it asks GitHub once a day whether a newer release exists. The phone app is off until you turn it on. Its link is end-to-end encrypted and uses the public [iroh](https://www.iroh.computer) relays when your phone and PC can't reach each other directly.
+Sessions, settings and logs stay on your machine, in `%APPDATA%\mu\mu\config` (Settings → Keys & Config → Open config folder). Your prompts go only to the agent CLIs you run, under your own accounts. mu itself has no account, no telemetry and no server.
+
+Besides what the agents do, mu goes online for these things:
+
+- **Updates:** it asks GitHub once a day whether a newer release exists. The update check in the Providers panel also asks npm about Pi.
+- **Installing:** agents and Node.js come from npm and winget when you choose them. Computer use downloads [Cua Driver](https://github.com/trycua/cua) from GitHub, and mu checks the file before running it.
+- **Research:** mu opens the links in a finished report to see whether they work.
+- **Continuing interrupted work:** it checks that the provider can be reached before it carries on.
+- **Git and browser:** pushing and pull requests contact your Git host, and the browser view loads the pages you open.
+- **Phone app:** off until you turn it on. Its page asks GitHub for the download link. The link to your phone is end-to-end encrypted and uses the public [iroh](https://www.iroh.computer) relays when your phone and PC can't reach each other directly.
+
+mu starts Claude Code and Cua Driver with their telemetry switched off.
 
 ## Uninstall
 
@@ -89,10 +100,31 @@ Sessions, settings and logs stay on your machine, in `%APPDATA%\mu\mu\config` (S
 
 ## Feedback
 
-Found a bug or want something? [Open an issue](https://github.com/gajishere/mu-releases/issues/new/choose). If mu crashed, attach `crash.log` from the data folder: it holds the error, not your prompts.
+Found a bug or want something? [Open an issue](https://github.com/gajishere/mu-releases/issues/new/choose). If mu crashed, attach `crash.log` from the data folder. Read through it first: it holds the technical error, which can include file paths or bits of text.
 
-This repository hosts mu's releases, documentation and issue tracker. See the [changelog](CHANGELOG.md) for what changed in each version.
+See the [changelog](CHANGELOG.md) for what changed in each version, and the [guide](docs/guide.md) for how everything works in detail.
+
+## Build from source
+
+You need Windows 10 or 11, Git and [Rust](https://rustup.rs) 1.91 or newer with the Visual Studio C++ build tools (*Desktop development with C++*).
+
+```powershell
+git clone https://github.com/gajishere/mu-releases mu
+cd mu
+cargo run --release --locked
+```
+
+| Folder | What is in it |
+|---|---|
+| `src/` | The desktop app: `ui/` is the window, `backend/` runs the agents, `storage/` saves sessions, `bots/` is Neko |
+| `src/bin/mu-setup.rs` | The installer; `tools/build-installer.ps1` builds it together with the zip |
+| `mobile/` | The Android app (Flutter), its link to the PC, the [protocol](mobile/PROTOCOL.md) between them and [how to build it](mobile/README.md) |
+| `assets/` | Fonts, icons and the scripts mu gives to agents |
+| `vendor/` | Two GPUI crates with fixes and additions, listed in [Cargo.toml](Cargo.toml) |
+| `examples/playground/` | A window for trying out interface pieces without the rest of mu |
+
+Want to change something? Start with [CONTRIBUTING.md](CONTRIBUTING.md). To report a security problem, see [SECURITY.md](SECURITY.md).
 
 ## License
 
-mu is released under the [MIT License](LICENSE). Third-party components are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Claude, Codex, Gemini, Grok and Pi are trademarks of their respective owners; mu is an independent project and is not affiliated with them.
+mu is released under the [MIT License](LICENSE). Third-party components are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md), with the licences of all Rust crates in [THIRD_PARTY_LICENSES.txt](THIRD_PARTY_LICENSES.txt). Claude, Codex, Gemini, Grok and Pi are trademarks of their respective owners; mu is an independent project and is not affiliated with them.

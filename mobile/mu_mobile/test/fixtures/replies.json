@@ -1,0 +1,564 @@
+{
+  "answer_question_none": {
+    "error": "No pending question",
+    "ok": false
+  },
+  "answer_question_ok": {
+    "ok": true
+  },
+  "approve_bypass_confirmed": {
+    "bypass": true,
+    "ok": true
+  },
+  "approve_bypass_ignored": {
+    "bypass_ignored": true,
+    "ok": true
+  },
+  "approve_bypass_needs_confirm": {
+    "error": "bypass_needs_confirm",
+    "ok": false
+  },
+  "approve_none_pending": {
+    "error": "No pending approval",
+    "ok": false
+  },
+  "approve_ok": {
+    "ok": true
+  },
+  "approve_request_id_required": {
+    "error": "request_id_required",
+    "ok": false
+  },
+  "approve_stale": {
+    "error": "stale_approval",
+    "ok": false
+  },
+  "approve_too_fresh": {
+    "error": "approval_too_fresh",
+    "ok": false
+  },
+  "archive_ok": {
+    "archived": true,
+    "ok": true
+  },
+  "archive_only_visible": {
+    "error": "cannot_archive_only_visible_session",
+    "ok": false
+  },
+  "cancel_worker_ok": {
+    "ok": true
+  },
+  "compact_ok": {
+    "ok": true
+  },
+  "compact_run_active": {
+    "error": "run_active",
+    "ok": false
+  },
+  "continue_started": {
+    "ok": true,
+    "started": true
+  },
+  "entries_before_not_found": {
+    "error": "entry_not_found",
+    "ok": false
+  },
+  "entries_before_ok": {
+    "entries": [
+      {
+        "badge": null,
+        "id": "p-1",
+        "kind": "prompt",
+        "text": "hello",
+        "time": "12:00"
+      },
+      {
+        "body": "hi",
+        "body_len": 2,
+        "body_truncated": false,
+        "duration": "12.4s",
+        "effort": "Med",
+        "id": "t-1",
+        "kind": "turn",
+        "model": "Claude Opus 5.5",
+        "provider": "claude",
+        "role": "Orchestrator",
+        "streaming": false,
+        "thinking": false,
+        "thinking_ms": 0,
+        "thought_text": "",
+        "tokens": "1.6k tok",
+        "tools": []
+      }
+    ],
+    "has_more": false,
+    "ok": true
+  },
+  "models": {
+    "efforts": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+    ],
+    "models": [
+      {
+        "id": "opus",
+        "name": "Claude Opus 5.5",
+        "provider": "claude"
+      },
+      {
+        "id": "fable",
+        "name": "Claude Fable 5.2",
+        "provider": "claude"
+      },
+      {
+        "id": "sonnet",
+        "name": "Claude Sonnet 5.5",
+        "provider": "claude"
+      },
+      {
+        "id": "haiku",
+        "name": "Claude Haiku 5.5",
+        "provider": "claude"
+      },
+      {
+        "id": "claude-opus-5",
+        "name": "Claude Opus 5",
+        "provider": "claude"
+      },
+      {
+        "id": "claude-sonnet-5",
+        "name": "Claude Sonnet 5",
+        "provider": "claude"
+      },
+      {
+        "id": "claude-fable-5-1",
+        "name": "Claude Fable 5.1",
+        "provider": "claude"
+      },
+      {
+        "id": "claude-fable-5",
+        "name": "Claude Fable 5",
+        "provider": "claude"
+      },
+      {
+        "id": "claude-opus-4-8",
+        "name": "Claude Opus 4.8",
+        "provider": "claude"
+      },
+      {
+        "id": "claude-opus-4-7",
+        "name": "Claude Opus 4.7",
+        "provider": "claude"
+      },
+      {
+        "id": "claude-opus-4-6",
+        "name": "Claude Opus 4.6",
+        "provider": "claude"
+      },
+      {
+        "id": "claude-sonnet-4-6",
+        "name": "Claude Sonnet 4.6",
+        "provider": "claude"
+      },
+      {
+        "id": "claude-opus-4-5",
+        "name": "Claude Opus 4.5",
+        "provider": "claude"
+      },
+      {
+        "id": "claude-haiku-4-5",
+        "name": "Claude Haiku 4.5",
+        "provider": "claude"
+      },
+      {
+        "id": "gpt-6.2-sol",
+        "name": "GPT-6.2 Sol",
+        "provider": "codex"
+      },
+      {
+        "id": "gpt-6.3-astra",
+        "name": "GPT-6.3 Astra",
+        "provider": "codex"
+      },
+      {
+        "id": "gpt-6.2-astra",
+        "name": "GPT-6.2 Astra",
+        "provider": "codex"
+      },
+      {
+        "id": "gpt-6.1-sol",
+        "name": "GPT-6.1 Sol",
+        "provider": "codex"
+      },
+      {
+        "id": "gpt-6.1-terra",
+        "name": "GPT-6.1 Terra",
+        "provider": "codex"
+      },
+      {
+        "id": "gpt-6-sol",
+        "name": "GPT-6 Sol",
+        "provider": "codex"
+      },
+      {
+        "id": "gpt-6-astra",
+        "name": "GPT-6 Astra",
+        "provider": "codex"
+      },
+      {
+        "id": "gpt-6-luna",
+        "name": "GPT-6 Luna",
+        "provider": "codex"
+      },
+      {
+        "id": "gpt-5.6-sol",
+        "name": "GPT-5.6 Sol",
+        "provider": "codex"
+      },
+      {
+        "id": "gpt-5.6-terra",
+        "name": "GPT-5.6 Terra",
+        "provider": "codex"
+      },
+      {
+        "id": "gpt-5.6-luna",
+        "name": "GPT-5.6 Luna",
+        "provider": "codex"
+      },
+      {
+        "id": "gemini-4-neon",
+        "name": "Gemini 4 Neon",
+        "provider": "gemini"
+      },
+      {
+        "id": "gemini-4-carbon",
+        "name": "Gemini 4 Carbon",
+        "provider": "gemini"
+      },
+      {
+        "id": "gemini-4-hydrogen",
+        "name": "Gemini 4 Hydrogen",
+        "provider": "gemini"
+      },
+      {
+        "id": "gemini-3.5-flash-lite",
+        "name": "Gemini 3.5 Flash-Lite",
+        "provider": "gemini"
+      },
+      {
+        "id": "gemini-2.0-flash",
+        "name": "Gemini 2.0 Flash",
+        "provider": "gemini"
+      },
+      {
+        "id": "gemini-2.0-flash-lite",
+        "name": "Gemini 2.0 Flash-Lite",
+        "provider": "gemini"
+      },
+      {
+        "id": "grok-4.6",
+        "name": "Grok 4.6",
+        "provider": "grok"
+      },
+      {
+        "id": "grok-4.5",
+        "name": "Grok 4.5",
+        "provider": "grok"
+      }
+    ],
+    "ok": true
+  },
+  "pin_ok": {
+    "ok": true,
+    "pinned": true
+  },
+  "rename_empty_title": {
+    "error": "empty_title",
+    "ok": false
+  },
+  "rename_not_found": {
+    "error": "session_not_found",
+    "ok": false
+  },
+  "rename_ok": {
+    "ok": true,
+    "title": "New title"
+  },
+  "select_session_missing": {
+    "error": "Session not found",
+    "ok": false
+  },
+  "select_session_ok": {
+    "ok": true,
+    "state": {
+      "active_session": {
+        "actions": {
+          "execute_plan": false,
+          "retry": false,
+          "review": false
+        },
+        "active_workers": [],
+        "activity": null,
+        "branch": "main",
+        "checklist": [],
+        "context": {
+          "cap": 1000000,
+          "pct": 4.2,
+          "used": 42000
+        },
+        "delegated": [],
+        "diff": {
+          "added": 0,
+          "files": 0,
+          "removed": 0,
+          "top": []
+        },
+        "entries": [
+          {
+            "badge": null,
+            "id": "p-1",
+            "kind": "prompt",
+            "text": "Why does the login page redirect in a loop?",
+            "time": "12:00"
+          },
+          {
+            "body": "The redirect loop comes from `auth.rs`: the guard re-enters `/login`.\n\n```rust\nif path != \"/login\" { redirect(\"/login\") }\n```\n",
+            "body_len": 126,
+            "body_truncated": false,
+            "duration": "12.4s",
+            "effort": "Med",
+            "id": "t-1",
+            "kind": "turn",
+            "model": "Claude Opus 5.5",
+            "provider": "claude",
+            "role": "Orchestrator",
+            "streaming": false,
+            "thinking": false,
+            "thinking_ms": 0,
+            "thought_text": "",
+            "tokens": "1.6k tok",
+            "tokens_per_sec": 41.3,
+            "tools": [
+              {
+                "target": "src/auth.rs",
+                "verb": "Read"
+              },
+              {
+                "target": "redirect(",
+                "verb": "Grep"
+              }
+            ]
+          },
+          {
+            "is_error": false,
+            "kind": "note",
+            "text": "Context compacted"
+          }
+        ],
+        "held": [],
+        "id": "sess-idle",
+        "lead": null,
+        "nodes": [
+          {
+            "effort": "High",
+            "model": "Claude Opus 5.5",
+            "role": "Lead",
+            "sandbox": "main",
+            "trigger": "entry"
+          },
+          {
+            "effort": "Med",
+            "model": "Claude Sonnet 5.5",
+            "role": "Worker",
+            "sandbox": "worktree",
+            "trigger": "on delegate"
+          },
+          {
+            "effort": "High",
+            "model": "GPT-6.2 Sol",
+            "role": "Reviewer",
+            "sandbox": "read-only",
+            "trigger": "auto on diff"
+          }
+        ],
+        "pending_approval": null,
+        "pending_approval_queued": 0,
+        "pending_question": null,
+        "project": "demo",
+        "queued": 0,
+        "title": "Fix login redirect",
+        "truncated_older": false,
+        "working_dir": "C:/repo/demo"
+      },
+      "active_session_id": "sess-idle",
+      "attention": {
+        "epoch": "",
+        "kind": null,
+        "recent": [],
+        "seq": 0,
+        "session_id": "",
+        "text": "",
+        "title": ""
+      },
+      "bypass": false,
+      "caps": [
+        "ctx",
+        "lead",
+        "activity",
+        "delegated",
+        "git",
+        "queue",
+        "sessions_meta",
+        "models",
+        "reply_errors",
+        "bypass",
+        "attention",
+        "any_session",
+        "needs_you",
+        "folders",
+        "diffs",
+        "held_queue",
+        "run_actions",
+        "missed"
+      ],
+      "desktop_session_id": "sess-idle",
+      "needs_you": [],
+      "plan_mode": false,
+      "proto": 2,
+      "quotas": {
+        "claude": null,
+        "codex": null,
+        "gemini": null
+      },
+      "reviewing": false,
+      "running": false,
+      "server_now_ms": 1767268800000,
+      "sessions": [
+        {
+          "archived": false,
+          "branch": "main",
+          "id": "sess-pinned",
+          "needs_input": false,
+          "pinned": true,
+          "project": "demo",
+          "running": false,
+          "status": "done",
+          "title": "Release checklist",
+          "updated_at": "2026-01-01T12:00:00+00:00"
+        },
+        {
+          "archived": false,
+          "branch": "main",
+          "id": "sess-idle",
+          "needs_input": false,
+          "pinned": false,
+          "project": "demo",
+          "running": false,
+          "status": "idle",
+          "title": "Fix login redirect",
+          "updated_at": "2026-01-01T12:00:00+00:00"
+        },
+        {
+          "archived": true,
+          "branch": "main",
+          "id": "sess-archived",
+          "needs_input": false,
+          "pinned": false,
+          "project": "demo",
+          "running": false,
+          "status": "idle",
+          "title": "Old experiment",
+          "updated_at": "2026-01-01T12:00:00+00:00"
+        }
+      ],
+      "stopped_by_user": false
+    }
+  },
+  "send_prompt_empty": {
+    "error": "Empty prompt",
+    "ok": false
+  },
+  "send_prompt_queued": {
+    "ok": true,
+    "queued": true,
+    "steered": false
+  },
+  "send_prompt_started": {
+    "ok": true,
+    "started": true
+  },
+  "send_prompt_too_much": {
+    "error": "Attachments exceed the 25 MB total limit",
+    "ok": false
+  },
+  "session_mismatch": {
+    "error": "session_mismatch",
+    "ok": false
+  },
+  "set_bypass_off_ok": {
+    "bypass": false,
+    "ok": true
+  },
+  "set_bypass_on_refused": {
+    "error": "use_approve_with_confirm",
+    "ok": false
+  },
+  "set_plan_mode_ok": {
+    "ok": true,
+    "plan_mode": true
+  },
+  "set_stage_model_ok": {
+    "effort": "high",
+    "model": {
+      "id": "sonnet",
+      "name": "Claude Sonnet 5.5",
+      "provider": "claude"
+    },
+    "ok": true,
+    "stage": 0
+  },
+  "set_stage_model_run_active": {
+    "error": "run_active",
+    "ok": false
+  },
+  "set_stage_model_stage_not_found": {
+    "error": "stage_not_found",
+    "ok": false
+  },
+  "set_stage_model_unknown_effort": {
+    "error": "unknown_effort",
+    "ok": false
+  },
+  "set_stage_model_unknown_model": {
+    "error": "unknown_model",
+    "ok": false
+  },
+  "state": "see snapshot_*.json (the reply is the snapshot itself)",
+  "stop_ok": {
+    "ok": true
+  },
+  "unknown_action": {
+    "error": "Unknown remote action: mu_control",
+    "ok": false
+  },
+  "upload_file_ok": {
+    "is_image": true,
+    "mime_type": "image/png",
+    "name": "photo.png",
+    "ok": true,
+    "path": "C:/Users/me/.mu/mobile-uploads/20260101-120000-000-a1b2c3-photo.png",
+    "size": 2048
+  },
+  "worker_output_not_found": {
+    "error": "worker_not_found",
+    "ok": false
+  },
+  "worker_output_ok": {
+    "ok": true,
+    "text": "full output",
+    "truncated": false
+  }
+}

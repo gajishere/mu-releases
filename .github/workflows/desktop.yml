@@ -1,0 +1,43 @@
+# Tests and builds only. Releases are made with tools/build-installer.ps1 and published by hand.
+name: Build mu (Windows desktop)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: mu-desktop-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      # rc.exe (icon + version info) comes with the MSVC / Windows SDK already on windows-latest;
+      # build.rs falls back to llvm-rc / windres and only warns if none is found.
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+
+      - name: cargo test
+        run: cargo test --locked --bin mu
+
+      - name: cargo build --release
+        run: cargo build --release --locked

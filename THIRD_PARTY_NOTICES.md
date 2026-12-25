@@ -1,16 +1,15 @@
 # Third-party notices
 
 mu itself is MIT licensed (see `LICENSE`). The release binary statically links many open-source Rust crates
-(see `Cargo.lock`; each is under its own license, mostly MIT and/or Apache-2.0). The pieces below need an
-explicit notice.
+(see `Cargo.lock`), each under its own license. `THIRD_PARTY_LICENSES.txt` holds their license texts. The pieces
+below need an explicit notice.
 
 ## gpui and gpui-kit (Apache-2.0)
 
 mu's UI is built on `gpui-pre` (a packaging of Zed's GPUI) and `gpui-kit` / `gpui-base` /
 `gpui-component`, all licensed under the Apache License, Version 2.0
 (<https://www.apache.org/licenses/LICENSE-2.0>). The published crates ship `LICENSE-APACHE` and no separate
-NOTICE file. The full license text is included in the crate sources, for example
-`gpui-pre-0.3.15/LICENSE-APACHE`.
+NOTICE file. The full license text is in `THIRD_PARTY_LICENSES.txt`.
 
 Two of those crates are kept in this repository with changes (listed above `[patch.crates-io]` in `Cargo.toml`),
 each with its license: `vendor/gpui-pre/LICENSE-APACHE` and `vendor/gpui-pre-windows/LICENSE-APACHE`.
@@ -162,7 +161,13 @@ font Geist Mono (Copyright 2024 The Geist Project Authors, <https://github.com/v
 unmodified in [assets/fonts](assets/fonts), each with its licence. Both are under the SIL Open Font License 1.1, the
 text of which is given above.
 
+## Fonts in the Android app (SIL OFL 1.1)
+
+The phone app includes Inter (as above) and JetBrains Mono (Copyright 2020 The JetBrains Mono Project Authors,
+<https://github.com/JetBrains/JetBrainsMono>), each with its licence in
+[mobile/mu_mobile/assets/fonts](mobile/mu_mobile/assets/fonts).
+
 ## Trademarks
 
-Claude, Anthropic, OpenAI, Codex, ChatGPT, Gemini and Google are trademarks of their respective owners; their
+Claude, Anthropic, OpenAI, Codex, ChatGPT, Gemini, Google and Grok are trademarks of their respective owners; their
 logos are used only to identify those providers. mu is not affiliated with or endorsed by them.

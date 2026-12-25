@@ -1,0 +1,39 @@
+name: mu_mobile
+description: μ (Mu) Mobile — AMOLED pure-black remote control for Mu Desktop over E2EE Iroh QUIC.
+publish_to: 'none'
+version: 0.3.0+3
+
+environment:
+  sdk: '>=3.5.0 <4.0.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  ffi: ^2.1.3
+  file_picker: ^13.3.2
+  image_picker: ^1.2.4
+  mobile_scanner: ^7.5.0
+  path_provider: ^2.1.5
+  shared_preferences: ^2.3.3
+  flutter_local_notifications: ^22.0.0
+  flutter_foreground_task: ^11.0.3
+  url_launcher: ^6.3.2
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^5.0.0
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/mu-logo.png
+  # Bundled: phone makers swap the system font, so the app must not depend on it. One variable file, all weights.
+  fonts:
+    - family: Inter
+      fonts:
+        - asset: assets/fonts/inter-variable.ttf
+    # The desktop's default code font. The NL cut has no ligatures: a command must show exactly what will run.
+    - family: JetBrains Mono
+      fonts:
+        - asset: assets/fonts/jetbrainsmono-nl-regular.ttf

@@ -1,0 +1,17 @@
+/target/
+mobile/mu_remote_ffi/target/
+mobile/mu_mobile/build/
+mobile/mu_mobile/.dart_tool/
+mobile/mu_mobile/.flutter-plugins
+mobile/mu_mobile/.flutter-plugins-dependencies
+.cargo/config.toml
+**/*.rs.bk
+*.pdb
+*.lnk
+mu.exe
+tools/probe-claude-result.txt
+__pycache__/
+*.pyc
+.claude/
+AGENTS.md
+dist/

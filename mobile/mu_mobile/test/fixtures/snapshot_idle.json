@@ -1,0 +1,183 @@
+{
+  "active_session": {
+    "actions": {
+      "execute_plan": false,
+      "retry": false,
+      "review": false
+    },
+    "active_workers": [],
+    "activity": null,
+    "branch": "main",
+    "checklist": [],
+    "context": {
+      "cap": 1000000,
+      "pct": 4.2,
+      "used": 42000
+    },
+    "delegated": [],
+    "diff": {
+      "added": 0,
+      "files": 0,
+      "removed": 0,
+      "top": []
+    },
+    "entries": [
+      {
+        "badge": null,
+        "id": "p-1",
+        "kind": "prompt",
+        "text": "Why does the login page redirect in a loop?",
+        "time": "12:00"
+      },
+      {
+        "body": "The redirect loop comes from `auth.rs`: the guard re-enters `/login`.\n\n```rust\nif path != \"/login\" { redirect(\"/login\") }\n```\n",
+        "body_len": 126,
+        "body_truncated": false,
+        "duration": "12.4s",
+        "effort": "Med",
+        "id": "t-1",
+        "kind": "turn",
+        "model": "Claude Opus 5.5",
+        "provider": "claude",
+        "role": "Orchestrator",
+        "streaming": false,
+        "thinking": false,
+        "thinking_ms": 0,
+        "thought_text": "",
+        "tokens": "1.6k tok",
+        "tokens_per_sec": 41.3,
+        "tools": [
+          {
+            "target": "src/auth.rs",
+            "verb": "Read"
+          },
+          {
+            "target": "redirect(",
+            "verb": "Grep"
+          }
+        ]
+      },
+      {
+        "is_error": false,
+        "kind": "note",
+        "text": "Context compacted"
+      }
+    ],
+    "held": [],
+    "id": "sess-idle",
+    "lead": null,
+    "nodes": [
+      {
+        "effort": "High",
+        "model": "Claude Opus 5.5",
+        "role": "Lead",
+        "sandbox": "main",
+        "trigger": "entry"
+      },
+      {
+        "effort": "Med",
+        "model": "Claude Sonnet 5.5",
+        "role": "Worker",
+        "sandbox": "worktree",
+        "trigger": "on delegate"
+      },
+      {
+        "effort": "High",
+        "model": "GPT-6.2 Sol",
+        "role": "Reviewer",
+        "sandbox": "read-only",
+        "trigger": "auto on diff"
+      }
+    ],
+    "pending_approval": null,
+    "pending_approval_queued": 0,
+    "pending_question": null,
+    "project": "demo",
+    "queued": 0,
+    "title": "Fix login redirect",
+    "truncated_older": false,
+    "working_dir": "C:/repo/demo"
+  },
+  "active_session_id": "sess-idle",
+  "attention": {
+    "epoch": "",
+    "kind": null,
+    "recent": [],
+    "seq": 0,
+    "session_id": "",
+    "text": "",
+    "title": ""
+  },
+  "bypass": false,
+  "caps": [
+    "ctx",
+    "lead",
+    "activity",
+    "delegated",
+    "git",
+    "queue",
+    "sessions_meta",
+    "models",
+    "reply_errors",
+    "bypass",
+    "attention",
+    "any_session",
+    "needs_you",
+    "folders",
+    "diffs",
+    "held_queue",
+    "run_actions",
+    "missed"
+  ],
+  "desktop_session_id": "sess-idle",
+  "needs_you": [],
+  "plan_mode": false,
+  "proto": 2,
+  "quotas": {
+    "claude": null,
+    "codex": null,
+    "gemini": null
+  },
+  "reviewing": false,
+  "running": false,
+  "server_now_ms": 1767268800000,
+  "sessions": [
+    {
+      "archived": false,
+      "branch": "main",
+      "id": "sess-pinned",
+      "needs_input": false,
+      "pinned": true,
+      "project": "demo",
+      "running": false,
+      "status": "done",
+      "title": "Release checklist",
+      "updated_at": "2026-01-01T12:00:00+00:00"
+    },
+    {
+      "archived": false,
+      "branch": "main",
+      "id": "sess-idle",
+      "needs_input": false,
+      "pinned": false,
+      "project": "demo",
+      "running": false,
+      "status": "idle",
+      "title": "Fix login redirect",
+      "updated_at": "2026-01-01T12:00:00+00:00"
+    },
+    {
+      "archived": true,
+      "branch": "main",
+      "id": "sess-archived",
+      "needs_input": false,
+      "pinned": false,
+      "project": "demo",
+      "running": false,
+      "status": "idle",
+      "title": "Old experiment",
+      "updated_at": "2026-01-01T12:00:00+00:00"
+    }
+  ],
+  "stopped_by_user": false
+}

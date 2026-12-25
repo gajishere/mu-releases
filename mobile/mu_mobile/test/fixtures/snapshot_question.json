@@ -1,0 +1,190 @@
+{
+  "active_session": {
+    "actions": {
+      "execute_plan": false,
+      "retry": false,
+      "review": false
+    },
+    "active_workers": [],
+    "activity": null,
+    "branch": "main",
+    "checklist": [],
+    "context": {
+      "cap": 1000000,
+      "pct": 0.0,
+      "used": 0
+    },
+    "delegated": [],
+    "diff": {
+      "added": 0,
+      "files": 0,
+      "removed": 0,
+      "top": []
+    },
+    "entries": [
+      {
+        "badge": null,
+        "id": "p-1",
+        "kind": "prompt",
+        "text": "Set up persistence for the app",
+        "time": "12:00"
+      },
+      {
+        "body": "I have a few questions before I start.",
+        "body_len": 38,
+        "body_truncated": false,
+        "duration": "live",
+        "effort": "Med",
+        "id": "t-1",
+        "kind": "turn",
+        "model": "Claude Opus 5.5",
+        "provider": "claude",
+        "role": "Orchestrator",
+        "streaming": true,
+        "thinking": false,
+        "thinking_ms": 0,
+        "thought_text": "",
+        "tokens": "1.6k tok",
+        "tools": []
+      }
+    ],
+    "held": [],
+    "id": "sess-question",
+    "lead": null,
+    "nodes": [
+      {
+        "effort": "High",
+        "model": "Claude Opus 5.5",
+        "role": "Lead",
+        "sandbox": "main",
+        "trigger": "entry"
+      },
+      {
+        "effort": "Med",
+        "model": "Claude Sonnet 5.5",
+        "role": "Worker",
+        "sandbox": "worktree",
+        "trigger": "on delegate"
+      },
+      {
+        "effort": "High",
+        "model": "GPT-6.2 Sol",
+        "role": "Reviewer",
+        "sandbox": "read-only",
+        "trigger": "auto on diff"
+      }
+    ],
+    "pending_approval": null,
+    "pending_approval_queued": 0,
+    "pending_question": {
+      "active_idx": 0,
+      "id": "q-1",
+      "items": [
+        {
+          "multi_select": false,
+          "options": [
+            "SQLite",
+            "Postgres"
+          ],
+          "question": "Which database?"
+        },
+        {
+          "multi_select": true,
+          "options": [
+            "Migrations",
+            "Seed data",
+            "Backups"
+          ],
+          "question": "Which extras should I add?"
+        }
+      ]
+    },
+    "project": "demo",
+    "queued": 0,
+    "title": "Pick a database",
+    "truncated_older": false,
+    "working_dir": "C:/repo/demo"
+  },
+  "active_session_id": "sess-question",
+  "attention": {
+    "epoch": "",
+    "kind": "question",
+    "recent": [],
+    "seq": 6,
+    "session_id": "sess-question",
+    "text": "Which database?",
+    "title": "Pick a database"
+  },
+  "bypass": false,
+  "caps": [
+    "ctx",
+    "lead",
+    "activity",
+    "delegated",
+    "git",
+    "queue",
+    "sessions_meta",
+    "models",
+    "reply_errors",
+    "bypass",
+    "attention",
+    "any_session",
+    "needs_you",
+    "folders",
+    "diffs",
+    "held_queue",
+    "run_actions",
+    "missed"
+  ],
+  "desktop_session_id": "sess-question",
+  "needs_you": [],
+  "plan_mode": false,
+  "proto": 2,
+  "quotas": {
+    "claude": null,
+    "codex": null,
+    "gemini": null
+  },
+  "reviewing": false,
+  "running": true,
+  "server_now_ms": 1767268800000,
+  "sessions": [
+    {
+      "archived": false,
+      "branch": "main",
+      "id": "sess-pinned",
+      "needs_input": false,
+      "pinned": true,
+      "project": "demo",
+      "running": false,
+      "status": "done",
+      "title": "Release checklist",
+      "updated_at": "2026-01-01T12:00:00+00:00"
+    },
+    {
+      "archived": false,
+      "branch": "main",
+      "id": "sess-question",
+      "needs_input": true,
+      "pinned": false,
+      "project": "demo",
+      "running": true,
+      "status": "running",
+      "title": "Pick a database",
+      "updated_at": "2026-01-01T12:00:00+00:00"
+    },
+    {
+      "archived": true,
+      "branch": "main",
+      "id": "sess-archived",
+      "needs_input": false,
+      "pinned": false,
+      "project": "demo",
+      "running": false,
+      "status": "idle",
+      "title": "Old experiment",
+      "updated_at": "2026-01-01T12:00:00+00:00"
+    }
+  ],
+  "stopped_by_user": false
+}

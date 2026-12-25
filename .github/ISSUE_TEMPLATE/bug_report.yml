@@ -25,7 +25,7 @@ body:
     id: version
     attributes:
       label: mu version
-      description: Shown at the bottom of the Providers panel, e.g. 0.1.0.
+      description: Shown at the bottom of the Providers panel, e.g. 0.5.5.
     validations:
       required: true
   - type: dropdown
@@ -33,7 +33,7 @@ body:
     attributes:
       label: Engine and agent
       multiple: true
-      options: [Pi, Claude Code, Codex, Gemini CLI, Antigravity (agy), Not agent-related]
+      options: [Pi, Claude Code, Codex, Gemini CLI, Antigravity (agy), Grok, Not agent-related]
   - type: input
     id: windows
     attributes:

@@ -1,0 +1,226 @@
+{
+  "active_session": {
+    "actions": {
+      "execute_plan": false,
+      "retry": false,
+      "review": false
+    },
+    "active_workers": [],
+    "activity": {
+      "finished": false,
+      "tools": [
+        {
+          "end_ms": 2100,
+          "start_ms": 2000,
+          "target": "rm -rf build",
+          "track": 0,
+          "verb": "Bash"
+        }
+      ],
+      "total_ms": 2100,
+      "tracks": [
+        {
+          "model": "Claude Opus 5.5",
+          "model_ms": 2000,
+          "name": "Orchestrator",
+          "outcome": "running",
+          "provider": "claude",
+          "role": "lead",
+          "segs": [
+            {
+              "end_ms": 1500,
+              "kind": "thinking",
+              "start_ms": 0
+            },
+            {
+              "end_ms": 2000,
+              "kind": "working",
+              "start_ms": 1500
+            },
+            {
+              "end_ms": 2100,
+              "kind": "tool",
+              "start_ms": 2000
+            },
+            {
+              "end_ms": null,
+              "kind": "approval",
+              "start_ms": 2100
+            }
+          ],
+          "tool_ms": 100,
+          "workers_ms": 0
+        }
+      ]
+    },
+    "branch": "main",
+    "checklist": [],
+    "context": {
+      "cap": 1000000,
+      "pct": 0.0,
+      "used": 0
+    },
+    "delegated": [],
+    "diff": {
+      "added": 0,
+      "files": 0,
+      "removed": 0,
+      "top": []
+    },
+    "entries": [
+      {
+        "badge": null,
+        "id": "p-1",
+        "kind": "prompt",
+        "text": "Delete the build output and rebuild",
+        "time": "12:00"
+      },
+      {
+        "body": "I need to remove the old build output first.",
+        "body_len": 44,
+        "body_truncated": false,
+        "duration": "live",
+        "effort": "Med",
+        "id": "t-1",
+        "kind": "turn",
+        "model": "Claude Opus 5.5",
+        "provider": "claude",
+        "role": "Orchestrator",
+        "streaming": true,
+        "thinking": false,
+        "thinking_ms": 0,
+        "thought_text": "",
+        "tokens": "1.6k tok",
+        "tools": []
+      }
+    ],
+    "held": [],
+    "id": "sess-approval",
+    "lead": {
+      "elapsed_ms": 3500,
+      "model_ms": 2000,
+      "tool_ms": 100,
+      "wait": "approval",
+      "workers_ms": 0
+    },
+    "nodes": [
+      {
+        "effort": "High",
+        "model": "Claude Opus 5.5",
+        "role": "Lead",
+        "sandbox": "main",
+        "trigger": "entry"
+      },
+      {
+        "effort": "Med",
+        "model": "Claude Sonnet 5.5",
+        "role": "Worker",
+        "sandbox": "worktree",
+        "trigger": "on delegate"
+      },
+      {
+        "effort": "High",
+        "model": "GPT-6.2 Sol",
+        "role": "Reviewer",
+        "sandbox": "read-only",
+        "trigger": "auto on diff"
+      }
+    ],
+    "pending_approval": {
+      "command": "rm -rf build && cargo build --release",
+      "dangerous": true,
+      "id": "req-7f3a",
+      "origin": "",
+      "title": "Run a shell command"
+    },
+    "pending_approval_queued": 2,
+    "pending_question": null,
+    "project": "demo",
+    "queued": 0,
+    "title": "Clean the build folder",
+    "truncated_older": false,
+    "working_dir": "C:/repo/demo"
+  },
+  "active_session_id": "sess-approval",
+  "attention": {
+    "epoch": "",
+    "kind": "approval",
+    "recent": [],
+    "seq": 5,
+    "session_id": "sess-approval",
+    "text": "Run a shell command",
+    "title": "Clean the build folder"
+  },
+  "bypass": true,
+  "caps": [
+    "ctx",
+    "lead",
+    "activity",
+    "delegated",
+    "git",
+    "queue",
+    "sessions_meta",
+    "models",
+    "reply_errors",
+    "bypass",
+    "attention",
+    "any_session",
+    "needs_you",
+    "folders",
+    "diffs",
+    "held_queue",
+    "run_actions",
+    "missed"
+  ],
+  "desktop_session_id": "sess-approval",
+  "needs_you": [],
+  "plan_mode": false,
+  "proto": 2,
+  "quotas": {
+    "claude": null,
+    "codex": null,
+    "gemini": null
+  },
+  "reviewing": false,
+  "running": true,
+  "server_now_ms": 1767268800000,
+  "sessions": [
+    {
+      "archived": false,
+      "branch": "main",
+      "id": "sess-pinned",
+      "needs_input": false,
+      "pinned": true,
+      "project": "demo",
+      "running": false,
+      "status": "done",
+      "title": "Release checklist",
+      "updated_at": "2026-01-01T12:00:00+00:00"
+    },
+    {
+      "archived": false,
+      "branch": "main",
+      "id": "sess-approval",
+      "needs_input": false,
+      "pinned": false,
+      "project": "demo",
+      "running": true,
+      "status": "needs_approval",
+      "title": "Clean the build folder",
+      "updated_at": "2026-01-01T12:00:00+00:00"
+    },
+    {
+      "archived": true,
+      "branch": "main",
+      "id": "sess-archived",
+      "needs_input": false,
+      "pinned": false,
+      "project": "demo",
+      "running": false,
+      "status": "idle",
+      "title": "Old experiment",
+      "updated_at": "2026-01-01T12:00:00+00:00"
+    }
+  ],
+  "stopped_by_user": false
+}

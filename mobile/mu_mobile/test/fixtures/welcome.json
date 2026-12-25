@@ -1,0 +1,27 @@
+{
+  "caps": [
+    "ctx",
+    "lead",
+    "activity",
+    "delegated",
+    "git",
+    "queue",
+    "sessions_meta",
+    "models",
+    "reply_errors",
+    "bypass",
+    "attention",
+    "any_session",
+    "needs_you",
+    "folders",
+    "diffs",
+    "held_queue",
+    "run_actions",
+    "missed"
+  ],
+  "host": "Studio-PC",
+  "peer_id": "7f1c2d3e4a5b6c7d",
+  "proto": 2,
+  "server_now_ms": 1767268800000,
+  "type": "welcome"
+}

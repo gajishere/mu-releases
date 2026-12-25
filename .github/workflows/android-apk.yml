@@ -1,0 +1,263 @@
+name: Build Mu Mobile Android APK (Iroh + Flutter)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'mobile/**'
+      - '.github/workflows/android-apk.yml'
+    # A release tag builds the APK and MUST be signed with the release keystore (see below).
+    tags: ['mobile-v*']
+  pull_request:
+    paths:
+      - 'mobile/**'
+      - '.github/workflows/android-apk.yml'
+
+concurrency:
+  group: mu-mobile-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  FLUTTER_VERSION: '3.50.3'
+
+jobs:
+  # Fast gate (a few minutes): Dart analysis + tests before the 10-14 minute APK build.
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+
+      - name: Generate Android wrapper files without clobbering committed files
+        working-directory: mobile/mu_mobile
+        run: |
+          set -eu
+          flutter create --platforms=android --org dev.mu --project-name mu_mobile .
+          # flutter create must never replace committed sources: restore any tracked file it touched.
+          for p in pubspec.yaml analysis_options.yaml lib test; do
+            if git ls-files --error-unmatch "$p" >/dev/null 2>&1; then
+              git checkout -- "$p"
+            fi
+          done
+          # Drop ONLY the generated counter smoke test (it references MyApp).
+          if [ -f test/widget_test.dart ] && grep -q 'Counter increments smoke test' test/widget_test.dart; then
+            rm test/widget_test.dart
+          fi
+
+      - name: Install dependencies
+        working-directory: mobile/mu_mobile
+        run: flutter pub get
+
+      - name: Analyze
+        working-directory: mobile/mu_mobile
+        run: flutter analyze --no-fatal-infos
+
+      - name: Test
+        working-directory: mobile/mu_mobile
+        run: |
+          set -eu
+          if ls test/*_test.dart >/dev/null 2>&1; then
+            flutter test --exclude-tags golden
+          else
+            echo "No tests committed under mobile/mu_mobile/test; skipping flutter test"
+          fi
+
+  ffi-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: mobile/mu_remote_ffi
+
+      - name: cargo test
+        working-directory: mobile/mu_remote_ffi
+        run: cargo test --locked
+
+  build-android-apk:
+    needs: [verify, ffi-test]
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Setup Java 21
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Accept Android SDK licenses
+        run: |
+          SDKMGR="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKMGR" --licenses >/dev/null || true
+
+      - name: Setup Rust with Android targets
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi
+
+      - name: Install cargo-ndk (prebuilt)
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-ndk
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+
+      - name: Generate Android wrapper files without clobbering committed files
+        working-directory: mobile/mu_mobile
+        run: |
+          set -eu
+          flutter create --platforms=android --org dev.mu --project-name mu_mobile .
+          for p in pubspec.yaml analysis_options.yaml lib test; do
+            if git ls-files --error-unmatch "$p" >/dev/null 2>&1; then
+              git checkout -- "$p"
+            fi
+          done
+          if [ -f test/widget_test.dart ] && grep -q 'Counter increments smoke test' test/widget_test.dart; then
+            rm test/widget_test.dart
+          fi
+          mkdir -p android/app/src/main/jniLibs
+
+      - name: Cache Rust Android build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: mobile/mu_remote_ffi
+
+      - name: Cross-compile Rust Iroh FFI library for Android
+        working-directory: mobile/mu_remote_ffi
+        env:
+          # 16 KB page size (Android 15+). NDK r28+ does this by default; the runner's NDK may
+          # be older, so it is requested explicitly (harmless when already the default).
+          RUSTFLAGS: -C link-arg=-Wl,-z,max-page-size=16384
+        run: |
+          unset ANDROID_NDK_HOME
+          cargo ndk -t arm64-v8a -t armeabi-v7a -o ../mu_mobile/android/app/src/main/jniLibs build --release --locked
+
+      - name: Verify 16 KB page alignment of the native libraries
+        working-directory: mobile/mu_mobile
+        run: |
+          set -eu
+          for so in android/app/src/main/jniLibs/*/libmu_remote_ffi.so; do
+            # Every LOAD segment must be aligned to at least 0x4000 (16 KB) for Android 15+.
+            for a in $(readelf -lW "$so" | awk '$1=="LOAD" {print $NF}'); do
+              if [ $((a)) -lt 16384 ]; then
+                echo "::error::$so has a LOAD segment aligned to $a (< 16 KB)"
+                exit 1
+              fi
+            done
+            echo "$so: 16 KB aligned"
+          done
+
+      - name: Patch Android project (icons, manifest, gradle)
+        working-directory: mobile/mu_mobile
+        run: |
+          set -eu
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq python3-pil
+          python3 ../ci/patch_android.py
+
+      - name: Prepare release signing
+        id: sign
+        working-directory: mobile/mu_mobile
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          KS_B64: ${{ secrets.MU_KEYSTORE_BASE64 }}
+          KS_PASS: ${{ secrets.MU_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.MU_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.MU_KEY_PASSWORD }}
+        run: |
+          set -eu
+          if [ -n "$KS_B64" ] && [ -n "$KS_PASS" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASS" ]; then
+            KS_FILE="$RUNNER_TEMP/mu-release.jks"
+            printf '%s' "$KS_B64" | base64 -d > "$KS_FILE"
+            keytool -list -keystore "$KS_FILE" -storepass "$KS_PASS" -alias "$KEY_ALIAS" >/dev/null
+            {
+              echo "storePassword=$KS_PASS"
+              echo "keyPassword=$KEY_PASS"
+              echo "keyAlias=$KEY_ALIAS"
+              echo "storeFile=$KS_FILE"
+            } > android/key.properties
+            echo "suffix=" >> "$GITHUB_OUTPUT"
+            echo "Signing with the repository release keystore." >> "$GITHUB_STEP_SUMMARY"
+          else
+            if [ "$REF_TYPE" = "tag" ]; then
+              echo "::error::Release tag build without the release keystore secrets (MU_KEYSTORE_BASE64, MU_KEYSTORE_PASSWORD, MU_KEY_ALIAS, MU_KEY_PASSWORD). Refusing to fall back to the debug key; see mobile/RELEASE.md."
+              exit 1
+            fi
+            echo "suffix=-UNSIGNED-debugkey" >> "$GITHUB_OUTPUT"
+            {
+              echo "# UNSIGNED BUILD: signed with a throwaway DEBUG key. DO NOT RELEASE."
+              echo ""
+              echo "The repository secrets MU_KEYSTORE_BASE64, MU_KEYSTORE_PASSWORD, MU_KEY_ALIAS and MU_KEY_PASSWORD are not all set."
+              echo "This APK will NOT update an installed copy (uninstall = pairing lost). The file and artifact names carry UNSIGNED-debugkey."
+              echo "See mobile/RELEASE.md."
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "::warning::No release keystore secrets: building with a throwaway DEBUG key (UNSIGNED-debugkey; see mobile/RELEASE.md)"
+          fi
+
+      - name: Read app version from pubspec
+        id: ver
+        working-directory: mobile/mu_mobile
+        run: |
+          set -eu
+          NAME=$(grep -m1 '^version:' pubspec.yaml | sed -E 's/^version:[[:space:]]*//; s/\+.*$//' | tr -d '[:space:]')
+          if [ -z "$NAME" ]; then echo "::error::no version in pubspec.yaml"; exit 1; fi
+          echo "name=$NAME" >> "$GITHUB_OUTPUT"
+          # Android only updates to a higher number. Run numbers start over in a new repository, and the
+          # last published build is 14.
+          BUILD=$((${{ github.run_number }} + 100))
+          echo "build=$BUILD" >> "$GITHUB_OUTPUT"
+          echo "file=mu-mobile-$NAME-b$BUILD${{ steps.sign.outputs.suffix }}.apk" >> "$GITHUB_OUTPUT"
+
+      - name: Build installable Android APK
+        working-directory: mobile/mu_mobile
+        run: |
+          set -eu
+          flutter pub get
+          # Only the ABIs the native library is built for (arm64-v8a, armeabi-v7a).
+          flutter build apk --release --target-platform android-arm,android-arm64 \
+            --build-name=${{ steps.ver.outputs.name }} --build-number=${{ steps.ver.outputs.build }} \
+            --dart-define=MU_APP_VERSION=${{ steps.ver.outputs.name }}
+          cp build/app/outputs/flutter-apk/app-release.apk "build/${{ steps.ver.outputs.file }}"
+
+      - name: Print signing certificate
+        working-directory: mobile/mu_mobile
+        run: |
+          APKSIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner 2>/dev/null | sort -V | tail -n 1 || true)
+          if [ -n "$APKSIGNER" ]; then
+            "$APKSIGNER" verify --print-certs "build/${{ steps.ver.outputs.file }}" | grep -i 'SHA-256' >> "$GITHUB_STEP_SUMMARY" || true
+          fi
+
+      - name: Upload Mu Mobile APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: mu-mobile-${{ steps.ver.outputs.name }}-b${{ steps.ver.outputs.build }}${{ steps.sign.outputs.suffix }}-apk
+          path: mobile/mu_mobile/build/${{ steps.ver.outputs.file }}
+          if-no-files-found: error

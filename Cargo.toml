@@ -1,0 +1,126 @@
+[package]
+name = "mu"
+version = "0.5.5"
+edition = "2024"
+rust-version = "1.91"
+authors = ["gajishere"]
+license = "MIT"
+repository = "https://github.com/gajishere/mu-releases"
+readme = "README.md"
+default-run = "mu"
+description = "Run Claude Code, Codex, Gemini CLI, Grok and Pi side by side, in one calm desktop app"
+
+[features]
+default = ["gui-subsystem"]
+gui-subsystem = []
+
+[dependencies]
+gpui-kit = { version = "0.12.0", default-features = false, features = ["gpui-pre", "component", "assets"] }
+tokio = { version = "1", features = ["full"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["raw_value"] }
+toml = "0.8"
+anyhow = "1"
+uuid = { version = "1", features = ["v4"] }
+chrono = { version = "0.4", features = ["serde"] }
+directories = "6"
+which = "7"
+num-bigint = "0.4"
+num-rational = { version = "0.4", features = ["num-bigint"] }
+num-traits = "0.2"
+# LaTeX math in chat messages: parsed and laid out here, drawn as SVG outlines (no web view).
+ratex-parser = "0.1.16"
+ratex-layout = "0.1.16"
+ratex-types = "0.1.16"
+ratex-svg = { version = "0.1.16", features = ["embed-fonts"] }
+iroh = "1.6"
+blake3 = "1"
+qrcode = { version = "0.15", default-features = false }
+flate2 = "1"
+# Already built for the interface; turns a report into the page its PDF is printed from.
+markdown = "1"
+# Pictures and videos in the conversation; both are already built for the interface.
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp"] }
+resvg = "0.49"
+
+[target.'cfg(windows)'.dependencies]
+winreg = "0.56"
+# The versions GPUI already builds: tray icon, background window, the desktop cat and video.
+windows-core = "0.62"
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Direct3D",
+    "Win32_Graphics_Direct3D10",
+    "Win32_Graphics_Direct3D11",
+    "Win32_Graphics_Dwm",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_Graphics_Gdi",
+    "Win32_Media_MediaFoundation",
+    "Win32_Security",
+    "Win32_Storage_EnhancedStorage",
+    "Win32_System_Com",
+    "Win32_System_DataExchange",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_JobObjects",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Ole",
+    "Win32_System_Power",
+    "Win32_System_SystemInformation",
+    "Win32_System_TaskScheduler",
+    "Win32_System_Threading",
+    "Win32_System_Variant",
+    "Win32_UI_Controls",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell",
+    "Win32_UI_Shell_PropertiesSystem",
+    "Win32_UI_WindowsAndMessaging",
+] }
+raw-window-handle = "0.6"
+
+[build-dependencies]
+flate2 = "1"
+
+[[bin]]
+name = "mu-setup"
+path = "src/bin/mu-setup.rs"
+
+[profile.dev]
+# Keep dependencies fast and UI smooth even in debug builds
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 2
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 4
+strip = "symbols"
+
+# gpui-pre 0.3.15 with fixes and additions. Only the source is vendored, without tests and examples.
+# - `note_replay` (taffy.rs): a frame that replays a cached view no longer throws away that view's layout,
+#   which made the next full frame 4x slower.
+# - `RetiredLines` (line_layout.rs): text that just left the screen stays shaped for a while, so scrolling
+#   back and returning to a session don't shape it again.
+# - `WheelGlide` (wheel_glide.rs, window.rs): the notches of a mouse wheel glide, once `set_smooth_wheel` is on.
+# - `svg()` (svg.rs): an icon beside a long text keeps its size.
+# - `window_control_hitboxes` (window.rs): minimize, maximize, close and dragging keep working in a frame that
+#   replays a cached title bar.
+# - `ScenePulse` (scene.rs, window.rs): small repeating animations (spinners, loading dots) change the finished
+#   scene, without drawing the window's views again. `max_order` (bounds_tree.rs) serves it.
+# - `cached_with_key` (view.rs): a cached view that is drawn again when a value it is given changes.
+# - Scene chunks (`begin_scene_chunk`, `is_preserved_replay_valid`, window.rs): a part of the window that did not
+#   change is replayed from the last frame. `synced_animation_elapsed_secs` keeps its animations in step.
+# - Frame timings (`set_frame_bench_enabled`, `take_frame_bench_samples`, window.rs), off unless mu measures itself.
+# It also makes `element_opacity` and `with_element_opacity` (window.rs) public, for `live_layer.rs`.
+# Drop this once a gpui-pre release does all of it.
+#
+# gpui-pre-windows 0.3.15 with another build.rs (and without its `windows-registry` build dependency): it compiles
+# the shaders into the exe with the d3dcompiler_47.dll every Windows has, where the original needs fxc.exe from the
+# Windows SDK. Never turn `debug-assertions` on for this package in a release profile: it then compiles the shaders
+# at every launch from a source path on the builder's PC, and mu does not start on any other.
+# Drop this once a gpui-pre-windows release builds without the SDK.
+[patch.crates-io]
+gpui-pre = { path = "vendor/gpui-pre" }
+gpui-pre-windows = { path = "vendor/gpui-pre-windows" }

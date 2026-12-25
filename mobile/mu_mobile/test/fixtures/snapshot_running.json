@@ -1,0 +1,543 @@
+{
+  "active_session": {
+    "actions": {
+      "execute_plan": false,
+      "retry": false,
+      "review": false
+    },
+    "active_workers": [
+      {
+        "activity": {
+          "arg": "src/ui/settings.rs",
+          "last_event_ms": 1767268799600,
+          "model_ms": 4200,
+          "phase": "tool",
+          "phase_started_ms": 1767268798200,
+          "recent": [
+            {
+              "arg": "src/file2.rs",
+              "ms": 120,
+              "ok": true,
+              "tool": "Read"
+            },
+            {
+              "arg": "src/file3.rs",
+              "ms": 130,
+              "ok": false,
+              "tool": "Read"
+            },
+            {
+              "arg": "src/file4.rs",
+              "ms": 140,
+              "ok": true,
+              "tool": "Read"
+            },
+            {
+              "arg": "src/file5.rs",
+              "ms": 150,
+              "ok": true,
+              "tool": "Read"
+            },
+            {
+              "arg": "src/file6.rs",
+              "ms": 160,
+              "ok": true,
+              "tool": "Read"
+            }
+          ],
+          "slowest": [
+            {
+              "arg": "cargo check 0",
+              "ms": 3000,
+              "ok": true,
+              "tool": "Bash"
+            },
+            {
+              "arg": "cargo check 1",
+              "ms": 2900,
+              "ok": true,
+              "tool": "Bash"
+            },
+            {
+              "arg": "cargo check 2",
+              "ms": 2800,
+              "ok": true,
+              "tool": "Bash"
+            }
+          ],
+          "started_ms": 1767268791000,
+          "steps": 7,
+          "tool": "Edit",
+          "tool_ms": 3100,
+          "tool_started_ms": 1767268798200
+        },
+        "changed_files": 1,
+        "duration_ms": 9000,
+        "id": "w1",
+        "model": "Claude Sonnet 5.5",
+        "preview": "Editing src/ui/settings.rs",
+        "provider": "claude",
+        "role": "Coder",
+        "status": "running",
+        "task": "Coder: update the settings page",
+        "tokens": 2450
+      },
+      {
+        "activity": {
+          "arg": "src/ui/settings.rs",
+          "last_event_ms": 1767268799600,
+          "model_ms": 4200,
+          "phase": "tool",
+          "phase_started_ms": 1767268798200,
+          "recent": [
+            {
+              "arg": "src/file2.rs",
+              "ms": 120,
+              "ok": true,
+              "tool": "Read"
+            },
+            {
+              "arg": "src/file3.rs",
+              "ms": 130,
+              "ok": false,
+              "tool": "Read"
+            },
+            {
+              "arg": "src/file4.rs",
+              "ms": 140,
+              "ok": true,
+              "tool": "Read"
+            },
+            {
+              "arg": "src/file5.rs",
+              "ms": 150,
+              "ok": true,
+              "tool": "Read"
+            },
+            {
+              "arg": "src/file6.rs",
+              "ms": 160,
+              "ok": true,
+              "tool": "Read"
+            }
+          ],
+          "slowest": [
+            {
+              "arg": "cargo check 0",
+              "ms": 3000,
+              "ok": true,
+              "tool": "Bash"
+            },
+            {
+              "arg": "cargo check 1",
+              "ms": 2900,
+              "ok": true,
+              "tool": "Bash"
+            },
+            {
+              "arg": "cargo check 2",
+              "ms": 2800,
+              "ok": true,
+              "tool": "Bash"
+            }
+          ],
+          "started_ms": 1767268791000,
+          "steps": 7,
+          "tool": "Edit",
+          "tool_ms": 3100,
+          "tool_started_ms": 1767268798200
+        },
+        "changed_files": 1,
+        "duration_ms": 9000,
+        "id": "w2",
+        "model": "Claude Sonnet 5.5",
+        "preview": "Editing src/ui/settings.rs",
+        "provider": "claude",
+        "role": "Tester",
+        "status": "failed",
+        "task": "Tester: update the settings page",
+        "tokens": 2450
+      }
+    ],
+    "activity": {
+      "finished": false,
+      "tools": [
+        {
+          "end_ms": 2600,
+          "start_ms": 2200,
+          "target": "src/ui/settings.rs",
+          "track": 0,
+          "verb": "Read"
+        },
+        {
+          "end_ms": null,
+          "start_ms": 3200,
+          "target": "2 tasks",
+          "track": 0,
+          "verb": "Workers"
+        },
+        {
+          "end_ms": 4800,
+          "start_ms": 4100,
+          "target": "src/ui/settings.rs",
+          "track": 1,
+          "verb": "Edit"
+        },
+        {
+          "end_ms": 6000,
+          "start_ms": 5200,
+          "target": "cargo test",
+          "track": 2,
+          "verb": "Bash"
+        }
+      ],
+      "total_ms": 6100,
+      "tracks": [
+        {
+          "model": "Claude Opus 5.5",
+          "model_ms": 2800,
+          "name": "Orchestrator",
+          "outcome": "running",
+          "provider": "claude",
+          "role": "lead",
+          "segs": [
+            {
+              "end_ms": 1500,
+              "kind": "thinking",
+              "start_ms": 0
+            },
+            {
+              "end_ms": 2200,
+              "kind": "working",
+              "start_ms": 1500
+            },
+            {
+              "end_ms": 2600,
+              "kind": "tool",
+              "start_ms": 2200
+            },
+            {
+              "end_ms": 3200,
+              "kind": "thinking",
+              "start_ms": 2600
+            },
+            {
+              "end_ms": null,
+              "kind": "tool",
+              "start_ms": 3200
+            }
+          ],
+          "tool_ms": 400,
+          "workers_ms": 3800
+        },
+        {
+          "model": "Claude Sonnet 5.5",
+          "model_ms": 3000,
+          "name": "Coder",
+          "outcome": "running",
+          "provider": "claude",
+          "role": "worker",
+          "segs": [
+            {
+              "end_ms": 4100,
+              "kind": "working",
+              "start_ms": 3300
+            },
+            {
+              "end_ms": 4800,
+              "kind": "tool",
+              "start_ms": 4100
+            },
+            {
+              "end_ms": null,
+              "kind": "thinking",
+              "start_ms": 4800
+            }
+          ],
+          "tool_ms": 700,
+          "workers_ms": 0
+        },
+        {
+          "model": "Claude Sonnet 5.5",
+          "model_ms": 400,
+          "name": "Tester",
+          "outcome": "failed",
+          "provider": "claude",
+          "role": "worker",
+          "segs": [
+            {
+              "end_ms": 4900,
+              "kind": "queued",
+              "start_ms": 3300
+            },
+            {
+              "end_ms": 5200,
+              "kind": "working",
+              "start_ms": 4900
+            },
+            {
+              "end_ms": 6000,
+              "kind": "tool",
+              "start_ms": 5200
+            },
+            {
+              "end_ms": 6100,
+              "kind": "thinking",
+              "start_ms": 6000
+            }
+          ],
+          "tool_ms": 800,
+          "workers_ms": 0
+        }
+      ]
+    },
+    "branch": "main",
+    "checklist": [
+      {
+        "status": "done",
+        "title": "Read the settings page"
+      },
+      {
+        "status": "in_progress",
+        "title": "Split into components"
+      },
+      {
+        "status": "failed",
+        "title": "Run the tests"
+      },
+      {
+        "status": "pending",
+        "title": "Update the docs"
+      }
+    ],
+    "context": {
+      "cap": 1000000,
+      "pct": 12.3,
+      "used": 123456
+    },
+    "delegated": [
+      {
+        "body_len": 30,
+        "body_tail": "Editing src/ui/settings.rs ...",
+        "duration": "live",
+        "id": "t-lead~dw1-0",
+        "idx": 0,
+        "last_tool": {
+          "target": "src/ui/settings.rs",
+          "verb": "Edit"
+        },
+        "model": "Claude Sonnet 5.5",
+        "parent_id": "t-lead",
+        "prompt_id": "p-1",
+        "provider": "claude",
+        "role": "Coder",
+        "streaming": true,
+        "thinking": false,
+        "tool_count": 2,
+        "wave": 1
+      },
+      {
+        "body_len": 32,
+        "body_tail": "cargo test failed with 3 errors.",
+        "duration": "12.4s",
+        "error": "cargo test exited with code 101",
+        "id": "t-lead~dw1-1",
+        "idx": 1,
+        "last_tool": {
+          "target": "cargo test",
+          "verb": "Bash"
+        },
+        "model": "Claude Sonnet 5.5",
+        "parent_id": "t-lead",
+        "prompt_id": "p-1",
+        "provider": "claude",
+        "role": "Tester",
+        "streaming": false,
+        "thinking": false,
+        "tool_count": 1,
+        "wave": 1
+      }
+    ],
+    "diff": {
+      "added": 186,
+      "files": 3,
+      "removed": 81,
+      "top": [
+        {
+          "added": 120,
+          "path": "src/ui/settings.rs",
+          "removed": 80
+        },
+        {
+          "added": 64,
+          "path": "src/ui/settings_store.rs",
+          "removed": 0
+        },
+        {
+          "added": 2,
+          "path": "README.md",
+          "removed": 1
+        }
+      ]
+    },
+    "entries": [
+      {
+        "badge": null,
+        "id": "p-1",
+        "kind": "prompt",
+        "text": "Refactor the settings page and add tests",
+        "time": "12:00"
+      },
+      {
+        "body": "I'll split the page into three components.\n\n```rust\nfn main() {}\n```\n",
+        "body_len": 69,
+        "body_truncated": false,
+        "duration": "live",
+        "effort": "Med",
+        "id": "t-lead",
+        "kind": "turn",
+        "model": "Claude Opus 5.5",
+        "provider": "claude",
+        "role": "Orchestrator",
+        "streaming": true,
+        "thinking": true,
+        "thinking_ms": 2300,
+        "thought_text": "Plan: split the page, move state into a store, then add tests.",
+        "tokens": "5.0k tok",
+        "tokens_per_sec": 38.5,
+        "tools": [
+          {
+            "target": "src/ui/settings.rs",
+            "verb": "Read"
+          },
+          {
+            "target": "SettingsPage",
+            "verb": "Grep"
+          }
+        ]
+      }
+    ],
+    "held": [],
+    "id": "sess-running",
+    "lead": {
+      "elapsed_ms": 7000,
+      "model_ms": 2800,
+      "tool_ms": 400,
+      "wait": "workers",
+      "workers_ms": 3800
+    },
+    "nodes": [
+      {
+        "effort": "High",
+        "model": "Claude Opus 5.5",
+        "role": "Lead",
+        "sandbox": "main",
+        "trigger": "entry"
+      },
+      {
+        "effort": "Med",
+        "model": "Claude Sonnet 5.5",
+        "role": "Worker",
+        "sandbox": "worktree",
+        "trigger": "on delegate"
+      },
+      {
+        "effort": "High",
+        "model": "GPT-6.2 Sol",
+        "role": "Reviewer",
+        "sandbox": "read-only",
+        "trigger": "auto on diff"
+      }
+    ],
+    "pending_approval": null,
+    "pending_approval_queued": 0,
+    "pending_question": null,
+    "project": "demo",
+    "queued": 1,
+    "title": "Refactor settings page",
+    "truncated_older": false,
+    "working_dir": "C:/repo/demo"
+  },
+  "active_session_id": "sess-running",
+  "attention": {
+    "epoch": "",
+    "kind": "run_finished",
+    "recent": [],
+    "seq": 4,
+    "session_id": "sess-pinned",
+    "text": "All 12 items checked off.",
+    "title": "Release checklist"
+  },
+  "bypass": false,
+  "caps": [
+    "ctx",
+    "lead",
+    "activity",
+    "delegated",
+    "git",
+    "queue",
+    "sessions_meta",
+    "models",
+    "reply_errors",
+    "bypass",
+    "attention",
+    "any_session",
+    "needs_you",
+    "folders",
+    "diffs",
+    "held_queue",
+    "run_actions",
+    "missed"
+  ],
+  "desktop_session_id": "sess-running",
+  "needs_you": [],
+  "plan_mode": false,
+  "proto": 2,
+  "quotas": {
+    "claude": null,
+    "codex": null,
+    "gemini": null
+  },
+  "reviewing": false,
+  "running": true,
+  "server_now_ms": 1767268800000,
+  "sessions": [
+    {
+      "archived": false,
+      "branch": "main",
+      "id": "sess-pinned",
+      "needs_input": true,
+      "pinned": true,
+      "project": "demo",
+      "running": false,
+      "status": "needs_approval",
+      "title": "Release checklist",
+      "updated_at": "2026-01-01T12:00:00+00:00"
+    },
+    {
+      "archived": false,
+      "branch": "main",
+      "id": "sess-running",
+      "needs_input": false,
+      "pinned": false,
+      "project": "demo",
+      "running": true,
+      "status": "running",
+      "title": "Refactor settings page",
+      "updated_at": "2026-01-01T12:00:00+00:00"
+    },
+    {
+      "archived": true,
+      "branch": "main",
+      "id": "sess-archived",
+      "needs_input": false,
+      "pinned": false,
+      "project": "demo",
+      "running": false,
+      "status": "idle",
+      "title": "Old experiment",
+      "updated_at": "2026-01-01T12:00:00+00:00"
+    }
+  ],
+  "stopped_by_user": false
+}
