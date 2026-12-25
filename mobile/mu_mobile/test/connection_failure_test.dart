@@ -157,7 +157,7 @@ void main() {
 
   group('misc', () {
     test('app version defaults to the pubspec version constant', () {
-      expect(kAppVersion, '0.4.0');
+      expect(kAppVersion, '0.4.1');
       expect(c.appVersion, kAppVersion);
       expect(const ConnectParams(ticket: 't', deviceName: 'd', keyDir: 'k').appVersion, kAppVersion);
     });

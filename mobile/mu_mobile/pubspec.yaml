@@ -1,7 +1,7 @@
 name: mu_mobile
 description: μ (Mu) Mobile — AMOLED pure-black remote control for Mu Desktop over E2EE Iroh QUIC.
 publish_to: 'none'
-version: 0.4.0+4
+version: 0.4.1+5
 
 environment:
   sdk: '>=3.5.0 <4.0.0'

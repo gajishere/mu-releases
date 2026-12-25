@@ -186,6 +186,18 @@ void main() {
     await rig.shutdown(t);
   });
 
+  testWidgets('home on paper', (t) async {
+    final home = await open(t, 'snapshot_running', session: false, setup: (r) => r.core.appearance.value = Brightness.light);
+    await _shot(t, 'home_light');
+    await home.shutdown(t);
+  });
+
+  testWidgets('pairing on paper', (t) async {
+    final rig = await open(t, '', connect: false, setup: (r) => r.core.appearance.value = Brightness.light);
+    await _shot(t, 'pairing_light');
+    await rig.shutdown(t);
+  });
+
   testWidgets('home with an approval', (t) async {
     final rig = await open(t, 'snapshot_approval', session: false);
     await t.pump(const Duration(seconds: 1));

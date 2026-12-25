@@ -385,12 +385,12 @@ class MuLogo extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // The mark is off-white: on paper it needs the dark disc of the app icon behind it.
-    final disc = MuColors.isLight;
+    // The mark is off-white: on paper it sits on the desktop app's icon tile (same black, corner and margin).
+    final tile = MuColors.isLight;
     return ExcludeSemantics(
       child: Container(
-        padding: disc ? EdgeInsets.all(size * 0.2) : null,
-        decoration: disc ? BoxDecoration(color: MuColors.ink1, shape: BoxShape.circle) : null,
+        padding: tile ? EdgeInsets.all(size / 6) : null,
+        decoration: tile ? BoxDecoration(color: const Color(0xFF0A0A0A), borderRadius: BorderRadius.circular(size * 0.3)) : null,
         child: Image.asset(
           'assets/mu-logo.png',
           width: size,
@@ -400,7 +400,7 @@ class MuLogo extends StatelessWidget {
           errorBuilder: (_, __, ___) => SizedBox(
             width: size,
             height: size,
-            child: Center(child: Text('μ', style: TextStyle(fontSize: size * 0.8, color: disc ? MuColors.bg0 : MuColors.ink1))),
+            child: Center(child: Text('μ', style: TextStyle(fontSize: size * 0.8, color: tile ? MuColors.bg0 : MuColors.ink1))),
           ),
         ),
       ),
