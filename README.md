@@ -43,7 +43,7 @@ It is written in Rust on GPUI: one small native exe, no Electron, no browser run
 - **Picks up where you left off.** Running work continues after a restart, a dropped connection or a used-up usage limit, and mu offers to continue it after a crash. Your window, session and unsent drafts come back too.
 
 <p align="center">
-  <img src="docs/images/setup.png" alt="mu's first-run screen: install Pi, Claude Code, Codex, Gemini CLI or Grok with one click" width="900">
+  <img src="docs/images/setup.png" alt="mu's setup: a pixel cat on a line of five steps, asking which AI plans you have" width="900">
 </p>
 
 ## Install

@@ -2,6 +2,20 @@
 
 All notable changes to mu are listed here. Versions follow [semantic versioning](https://semver.org).
 
+## 0.5.3 (2026-12-25)
+
+### New
+- **A new setup.** The first time you open mu, a cat walks you through it: pick the plans you have and mu installs their tools, sign in, choose your look with a live preview, and turn on extras such as computer use, the desktop bots or the phone app. Every step can be skipped. Already using mu? Press **Ctrl+K** and choose **Set up mu again**.
+- **Lean or Full Claude, one click away.** The switch now sits in the message box instead of deep in Settings. Lean is faster and uses less of your plan; Full adds your own skills and MCP servers. It also tells you when a chat uses Full because a skill ran there.
+- The installer has the same new look.
+
+### Better
+- **Corner radius** in **Settings → Appearance** now changes all of mu. Before, it only reached a few places. If you had picked Sharp or Soft, mu will look different after this update.
+- When installing one tool fails, mu carries on with the others and says in plain words what went wrong.
+
+### Removed
+- The **Spatial** animation feel. If you used it, mu switches to Fluid and keeps your other settings.
+
 ## 0.5.2 (2026-12-25)
 
 ### New
