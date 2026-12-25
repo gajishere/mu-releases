@@ -2,6 +2,16 @@
 
 All notable changes to mu are listed here. Versions follow [semantic versioning](https://semver.org).
 
+## 0.5.4 (2026-12-25)
+
+### New
+- **Agents can suggest separate tasks.** When an agent notices work that deserves its own session, it shows a card. Press **Start** and the task opens as its own session, listed under the one it came from and joined to it by a line. Click the arrow to fold the group away. **Dismiss** removes the suggestion.
+- **Chats switch to Code by themselves.** When a chat needs your files, it carries on as a Code session. It asks which folder to use, unless you named one of your projects. Tested with Claude only so far.
+
+### Better
+- The models under the message box stay on one line. Those that don't fit shrink to their logo, and the lead model always keeps its full name.
+- Pinned bots are just the cat and its name, without a box around them.
+
 ## 0.5.3 (2026-12-25)
 
 ### New
