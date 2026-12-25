@@ -40,7 +40,7 @@ use crate::backend::{
 };
 use crate::config::{
     AnimationFeel, AppearanceSettings, CompactStrategy, CornerStyle, DetectedClis, FontScale,
-    McpServerConfig, MuConfig, SlashSkill, SurfaceTheme, UiDensity,
+    McpServerConfig, MuConfig, SlashSkill, Surface, SurfaceTheme, UiDensity,
     build_new_session_nodes_with_catalog, format_compact_token_limit, parse_token_count,
 };
 use crate::git;
@@ -106,6 +106,7 @@ use session_rail::{SessionFilter, side_slide_duration};
 mod layout_view;
 mod map_view;
 mod theme_view;
+mod background_color;
 mod panel_color;
 mod palette_view;
 mod project_filter;
@@ -359,7 +360,7 @@ const fn se(
 
 const SETTINGS_INDEX: &[SettingEntry] = &[
     // Appearance
-    se("set-theme", SettingsTab::Appearance, "Surface theme", "Dark-first surfaces (Void is pure #000000) plus Paper", "theme surface amoled pure black dark light"),
+    se("set-theme", SettingsTab::Appearance, "Surface theme", "Pick a ready-made theme, or Custom for any background color", "theme surface amoled pure black dark light custom background color hex any own"),
     se("set-accent", SettingsTab::Appearance, "Accent color", "Pick a preset swatch or enter any 6-digit hex code", "accent color hex pink crimson violet blue emerald amber"),
     se("set-panel-color", SettingsTab::Appearance, "Panel color", "Background for the Sessions and Workspace Inspector panels", "panel color background sidebar sessions inspector custom hex match theme"),
     se("set-fs", SettingsTab::Appearance, "Text scale", "Adjust the size of text in the interface and chat", "font size scale compact comfortable typography text"),
@@ -797,6 +798,7 @@ pub struct MuApp {
     adv_providers_open: bool,
     accent_hex_input: Entity<InputState>,
     theme_studio: theme_view::ThemeStudioOverlay,
+    background_color: background_color::BackgroundColor,
     panel_color: panel_color::PanelColorControl,
     code_font_input: Entity<InputState>,
     pi_bin_input: Entity<InputState>,
@@ -1130,6 +1132,8 @@ impl MuApp {
         }));
         let theme_studio =
             theme_view::ThemeStudioOverlay::new(&config.appearance, window, cx, &mut subscriptions);
+        let background_color =
+            background_color::BackgroundColor::new(&config.appearance, window, cx, &mut subscriptions);
         let panel_color =
             panel_color::PanelColorControl::new(&config.appearance, window, cx, &mut subscriptions);
 
@@ -2247,6 +2251,7 @@ impl MuApp {
             adv_appearance_open: false,
             adv_providers_open: false,
             accent_hex_input,
+            background_color,
             theme_studio,
             panel_color,
             code_font_input,
@@ -3282,7 +3287,12 @@ impl MuApp {
             delegation_rounds_used: payload.delegation_rounds_used,
             lead_takeover_unlocked: payload.any_worker_failed && payload.enforcing,
         };
-        let agent_prompt = payload.report;
+        let agent_prompt = if payload.early {
+            let locked = payload.enforcing && !payload.any_worker_failed;
+            orchestrator::early_report_header(locked, active_workers_note.is_some()) + &payload.report
+        } else {
+            payload.report
+        };
 
         self.runtime.spawn(async move {
             orchestrator::run_chain(
@@ -6415,7 +6425,7 @@ impl MuApp {
                     updated.push("default_lead_model_id");
                 }
                 if let Some(n) = params.get("global_max_workers").and_then(|v| v.as_u64()) {
-                    self.config.orchestration.global_max_workers = n.clamp(1, 8) as u8;
+                    self.config.orchestration.global_max_workers = n.clamp(1, 12) as u8;
                     updated.push("global_max_workers");
                 }
                 if let Some(b) = params.get("auto_prune_worktrees").and_then(|v| v.as_bool()) {
@@ -6614,9 +6624,39 @@ impl MuApp {
             }
             other => json!({
                 "ok": false,
-                "error": format!("Unknown control action `{other}`. Valid actions: state, transcript, set_chain, add_stage, update_stage, remove_stage, save_template, apply_template, delete_template, set_default_template, update_settings, ask_question, suggest_reply, suggest_task, switch_folder, update_checklist, show_media, research, research_ask, research_start, research_stop, research_check, research_pdf, research_view, research_status, new_chat, dispatch_workers, make_image"),
+                "error": format!("Unknown control action `{other}`. Valid actions: state, transcript, set_chain, add_stage, update_stage, remove_stage, save_template, apply_template, delete_template, set_default_template, update_settings, ask_question, suggest_reply, suggest_task, switch_folder, update_checklist, show_media, research, research_ask, research_start, research_stop, research_check, research_pdf, research_view, research_status, new_chat, dispatch_workers, stop_worker, make_image"),
             }),
         }
+    }
+
+    /// The lead stops one running or waiting worker of its own session.
+    fn stop_worker_control(&mut self, session_id: &str, params: &serde_json::Value) -> serde_json::Value {
+        let sid = if session_id.eq_ignore_ascii_case("active") { self.active_session().id.clone() } else { session_id.to_string() };
+        let wanted = match params.get("worker") {
+            Some(serde_json::Value::String(s)) => s.trim().to_string(),
+            Some(serde_json::Value::Number(n)) => n.to_string(),
+            _ => String::new(),
+        };
+        if wanted.is_empty() {
+            return json!({ "ok": false, "error": "Missing `worker`: the id of its task, or its number." });
+        }
+        let reg = self.workers.clone();
+        let Some(sess) = self.session_by_id_mut(&sid) else {
+            return json!({ "ok": false, "error": "Unknown session." });
+        };
+        let id = match crate::backend::workers::find_worker(&sess.active_workers, &wanted, |w| reg.is_worker_live(&sid, w)) {
+            Ok(w) => w.id.clone(),
+            Err(error) => return json!({ "ok": false, "error": error }),
+        };
+        if !reg.cancel_worker_for_lead(&sid, &id) {
+            return json!({ "ok": false, "error": "That worker has just ended." });
+        }
+        let mut role = String::new();
+        if let Some(w) = sess.active_workers.iter_mut().find(|w| w.id == id) {
+            w.preview = "Stopping…".into();
+            role = w.role.clone();
+        }
+        json!({ "ok": true, "stopped": id, "role": role, "note": "Tasks that wait for it won't start. The others go on." })
     }
 
     fn dispatch_workers_control(
@@ -6633,32 +6673,17 @@ impl MuApp {
             }
         };
 
-        let raw_tasks = params.get("tasks").and_then(|v| v.as_array());
-        let Some(arr) = raw_tasks.filter(|a| !a.is_empty()) else {
-            send_reply(json!({ "ok": false, "error": "No worker tasks provided." }));
-            return;
+        let tasks = match orchestrator::tasks_from_json(params.get("tasks").cloned().unwrap_or_else(|| json!([]))) {
+            Ok(tasks) if tasks.is_empty() => {
+                send_reply(json!({ "ok": false, "error": "No worker tasks provided." }));
+                return;
+            }
+            Ok(tasks) => tasks,
+            Err(why) => {
+                send_reply(json!({ "ok": false, "error": orchestrator::bad_list_correction(&why) }));
+                return;
+            }
         };
-
-        let tasks: Vec<orchestrator::DelegatedTask> = arr
-            .iter()
-            .filter_map(|it| {
-                let task = it.get("task")?.as_str()?.trim().to_string();
-                if task.is_empty() {
-                    return None;
-                }
-                let role = it
-                    .get("role")
-                    .and_then(|v| v.as_str())
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .map(str::to_string);
-                Some(orchestrator::DelegatedTask { role, task })
-            })
-            .collect();
-        if tasks.is_empty() {
-            send_reply(json!({ "ok": false, "error": "No worker tasks provided." }));
-            return;
-        }
 
         let resolved_sid = if session_id.eq_ignore_ascii_case("active") {
             self.active_session().id.clone()
@@ -6677,39 +6702,6 @@ impl MuApp {
             return;
         }
         let nodes = sess.nodes.clone();
-        let worker_stages: Vec<&AgentNode> = if nodes.len() > 1 {
-            nodes[1..].iter().filter(|n| n.is_delegatable()).collect()
-        } else {
-            Vec::new()
-        };
-        if worker_stages.is_empty() {
-            send_reply(json!({
-                "ok": false,
-                "error": "No subagent worker stages are configured for this session.",
-            }));
-            return;
-        }
-        let max_global = (self.config.orchestration.global_max_workers as usize).clamp(1, 8);
-        let unknown: Vec<String> = tasks
-            .iter()
-            .take(max_global)
-            .filter_map(|dt| {
-                orchestrator::route_delegated_task(dt.role.as_deref(), &nodes, &worker_stages).err()
-            })
-            .collect();
-        if !unknown.is_empty() {
-            let names: Vec<String> = worker_stages.iter().map(|n| format!("`{}`", n.role)).collect();
-            send_reply(json!({
-                "ok": false,
-                "error": format!(
-                    "Unknown worker role(s): {}. Available roles: {}.",
-                    unknown.join(", "),
-                    names.join(", "),
-                ),
-            }));
-            return;
-        }
-
         let working_dir = PathBuf::from(&sess.working_dir);
         let has_folder = !working_dir.as_os_str().is_empty() && working_dir.is_dir();
         let effective_dir = if has_folder {
@@ -9493,6 +9485,11 @@ impl MuApp {
                     }
                 } else if action.eq_ignore_ascii_case("dispatch_workers") {
                     self.dispatch_workers_control(&session_id, &params, reply);
+                } else if action.trim().eq_ignore_ascii_case("stop_worker") {
+                    let res = self.stop_worker_control(&session_id, &params);
+                    if let Some(tx) = reply.lock().ok().and_then(|mut g| g.take()) {
+                        let _ = tx.send(res);
+                    }
                 } else if action.trim().eq_ignore_ascii_case("make_image") {
                     self.make_image_control(session_id, params, reply, cx);
                 } else if action.trim().eq_ignore_ascii_case("x_search") {
@@ -10180,21 +10177,32 @@ impl MuApp {
                         }
                     }
                 } else if let Some(payload) = synthesis {
-                    if !self.active_runs.contains_key(&session_id) {
-                        self.launch_synthesis_run(session_id.clone(), payload, cx);
-                    } else {
-                        self.pending_wave_syntheses
-                            .entry(session_id.clone())
-                            .or_default()
-                            .push_back(payload);
-                        self.status_notice = Some(
-                            "Subagents finished — Project Lead will review results next".into(),
-                        );
-                    }
+                    self.deliver_synthesis(session_id, payload, cx);
+                }
+                true
+            }
+            AgentEvent::BackgroundWaveReport { session_id, wave_id, synthesis } => {
+                let stopped = self.suppressed_waves_before.get(&session_id).copied();
+                if self.session_by_id(&session_id).is_some() && !wave_is_suppressed(stopped, wave_id) {
+                    self.deliver_synthesis(session_id, synthesis, cx);
                 }
                 true
             }
         }
+    }
+
+    /// Brings workers' results to the lead: now, or once the turn it is in ends.
+    fn deliver_synthesis(&mut self, session_id: String, payload: WaveSynthesisPayload, cx: &mut Context<Self>) {
+        if !self.active_runs.contains_key(&session_id) {
+            self.launch_synthesis_run(session_id, payload, cx);
+            return;
+        }
+        self.status_notice = Some(if payload.early {
+            "A subagent has finished: the Project Lead hears about it next".into()
+        } else {
+            "Subagents finished — Project Lead will review results next".into()
+        });
+        self.pending_wave_syntheses.entry(session_id).or_default().push_back(payload);
     }
 
     fn toggle_turn_details(&mut self, entry_idx: usize, cx: &mut Context<Self>) {
@@ -15373,7 +15381,7 @@ impl MuApp {
                                                 )
                                                 .child(crate::ui::primitives::status_badge(
                                                     &p,
-                                                    w.status.label(),
+                                                    if w.waits_for.is_some() && w.status == WorkerRunStatus::Queued { "waiting" } else { w.status.label() },
                                                     status_tone,
                                                 )),
                                         ),
@@ -18746,6 +18754,10 @@ impl MuApp {
         let settings_interactive = vis.interactive
             && crate::ui::a11y::settings_controls_interactive(self.settings_open, self.theme_studio.open);
         let mut dim_bg = p.backdrop;
+        // The app shows through while its background color is being picked.
+        if self.settings_tab == SettingsTab::Appearance && self.config.appearance.custom_surface {
+            dim_bg.a = dim_bg.a.min(0.4);
+        }
         dim_bg.a *= vis.backdrop_opacity_scale;
         let settings_content = div()
             .size_full()
@@ -19015,8 +19027,13 @@ impl MuApp {
                                                                 .border_1()
                                                                 .border_color(p.line_strong)
                                                                 .overflow_hidden()
-                                                                .children(SurfaceTheme::all().into_iter().enumerate().map(|(i, th)| {
-                                                                    let active = self.config.appearance.theme == th;
+                                                                .children(SurfaceTheme::all().map(Surface::from).into_iter().chain([self.custom_surface()]).enumerate().map(|(i, th)| {
+                                                                    let now = self.config.appearance.surface();
+                                                                    let own = match th {
+                                                                        Surface::Custom(c) => Some(rgb(c)),
+                                                                        Surface::Theme(_) => None,
+                                                                    };
+                                                                    let active = if own.is_some() { matches!(now, Surface::Custom(_)) } else { now == th };
                                                                     let (seg_bg, seg_fg) = self.settings_segment_colors(
                                                                         &format!("seg-set-theme-{i}"),
                                                                         active,
@@ -19035,10 +19052,12 @@ impl MuApp {
                                                                     .when(i > 0, |el| el.border_l_1().border_color(p.line))
                                                                     .bg(seg_bg)
                                                                     .flex()
+                                                                    .items_center()
                                                                     .justify_center()
+                                                                    .gap_1p5()
                                                                     .cursor_pointer()
                                                                     .hover(|s| s.bg(p.hover))
-                                                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                                                    .on_click(cx.listener(move |this, _, window, cx| {
                                                                         if !crate::ui::a11y::settings_controls_interactive(
                                                                             this.settings_open,
                                                                             this.theme_studio.open,
@@ -19046,10 +19065,10 @@ impl MuApp {
                                                                             return;
                                                                         }
                                                                         cx.stop_propagation();
-                                                                        this.config.appearance.theme = th;
-                                                                        apply_gpui_theme(&this.config.appearance, cx);
-                                                                        let _ = this.save_config();
-                                                                        cx.notify();
+                                                                        this.choose_surface(th, window, cx);
+                                                                    }))
+                                                                    .children(own.map(|c| {
+                                                                        div().size(px(10.)).rounded_full().border_1().border_color(p.ink_3).bg(c)
                                                                     }))
                                                                     .child(
                                                                         div()
@@ -19059,7 +19078,8 @@ impl MuApp {
                                                                             .child(th.label()),
                                                                     )
                                                                 })),
-                                                        ),
+                                                        )
+                                                        .children(self.render_background_picker(&p, settings_interactive, cx)),
                                                 )
                                             })
                                             .when_some(row("set-accent"), |d, sr| {
@@ -25847,6 +25867,7 @@ fn floating_sheet_shadows(
     if t <= 0.001 {
         return Vec::new();
     }
+    let t_dark = t * crate::ui::palette::shadow_strength(p);
     let dir_x = match side {
         crate::ui::layout::PaneSide::Sessions => 1.0,
         crate::ui::layout::PaneSide::Inspector => -1.0,
@@ -25854,7 +25875,7 @@ fn floating_sheet_shadows(
     let (primary_alpha, ambient_alpha, base_rgb) = if p.is_light {
         (0.055 * t, 0.03 * t, (0.22, 0.18, 0.12))
     } else {
-        (0.48 * t, 0.26 * t, (0.0, 0.0, 0.0))
+        (0.48 * t_dark, 0.26 * t_dark, (0.0, 0.0, 0.0))
     };
     // On paper a shadow cast far to the side reads as a grey smudge; there it stays close.
     let (reach, drop) = if p.is_light { (2.0, 5.0) } else { (8.0, 10.0) };
@@ -26289,6 +26310,7 @@ fn event_session_id(ev: &AgentEvent) -> Option<&str> {
         | AgentEvent::BackgroundReviewFinished { session_id, .. }
         | AgentEvent::BackgroundWaveStarted { session_id, .. }
         | AgentEvent::BackgroundWaveUpdated { session_id, .. }
+        | AgentEvent::BackgroundWaveReport { session_id, .. }
         | AgentEvent::BackgroundWaveFinished { session_id, .. } => Some(session_id.as_str()),
         AgentEvent::QuotaUpdated { .. }
         | AgentEvent::RemoteCommand { .. }
@@ -26986,23 +27008,12 @@ fn chain_weakens_review(old: &[AgentNode], new: &[AgentNode]) -> bool {
 }
 
 fn parse_delegate_preview(code: &str) -> Vec<(String, String)> {
-    let trimmed = code.trim();
-    if let Ok(list) = serde_json::from_str::<Vec<orchestrator::DelegatedTask>>(trimmed) {
-        return list
-            .into_iter()
-            .filter(|t| !t.task.trim().is_empty())
-            .map(|t| (t.role.unwrap_or_else(|| "Worker".into()), t.task))
-            .collect();
-    }
-    if let Ok(single) = serde_json::from_str::<orchestrator::DelegatedTask>(trimmed) {
-        if !single.task.trim().is_empty() {
-            return vec![(
-                single.role.unwrap_or_else(|| "Worker".into()),
-                single.task,
-            )];
-        }
-    }
-    Vec::new()
+    let Ok(value) = serde_json::from_str(code.trim()) else { return Vec::new() };
+    orchestrator::tasks_from_json(value)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|t| (t.role.unwrap_or_else(|| "Worker".into()), t.task))
+        .collect()
 }
 
 fn format_delegate_summary(tasks: &[(String, String)]) -> String {
@@ -27699,6 +27710,8 @@ mod tests {
 
     fn worker(id: &str, wt: Option<&str>, status: WorkerRunStatus, expanded: bool) -> ActiveWorkerSnapshot {
         ActiveWorkerSnapshot {
+            task_id: None,
+            waits_for: None,
             id: id.into(),
             index: 0,
             role: "r".into(),

@@ -14,7 +14,7 @@ use gpui_kit::{
 };
 
 use super::MuApp;
-use crate::config::{AppearanceSettings, SurfaceTheme};
+use crate::config::{AppearanceSettings, Surface};
 use crate::ui::palette::{
     ACCENT_PRESETS, OledPalette, accent_label_ink, apply_gpui_theme, parse_hex_rgb,
 };
@@ -126,7 +126,7 @@ impl MuApp {
         self.theme_studio.hex_syncing = false;
     }
 
-    fn select_theme_surface(&mut self, theme: SurfaceTheme, cx: &mut Context<Self>) {
+    fn select_theme_surface(&mut self, theme: Surface, cx: &mut Context<Self>) {
         if self.theme_studio.state.select_surface(theme) {
             self.theme_studio
                 .state
@@ -893,8 +893,9 @@ impl MuApp {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let studio = &self.theme_studio.state;
-        let reports = studio.all_surface_reports();
-        let active_theme = self.config.appearance.theme;
+        let mut reports = studio.all_surface_reports().to_vec();
+        reports.extend(studio.own_color.map(|c| studio.contrast_report(Surface::Custom(c))));
+        let active_theme = self.config.appearance.surface();
         let draft_theme = studio.draft_theme;
         let draft_hex = studio.draft_accent_hex();
 
@@ -1052,6 +1053,7 @@ impl MuApp {
                     .px_3()
                     .py_2()
                     .bg(sp.bg_1)
+                    .rounded_t(px(7.))
                     .border_b_1()
                     .border_color(sp.line)
                     .flex()
@@ -1107,7 +1109,10 @@ impl MuApp {
                                     .text_size(px(10.5))
                                     .font_family(crate::config::CODE_FONT)
                                     .text_color(sp.ink_3)
-                                    .child(report.effective_accent_hex.clone()),
+                                    .child(match theme {
+                                        Surface::Custom(c) => format!("#{c:06X}"),
+                                        Surface::Theme(_) => report.effective_accent_hex.clone(),
+                                    }),
                             ),
                     )
                     .child(
@@ -1265,6 +1270,7 @@ impl MuApp {
                     .px_3()
                     .py_2()
                     .bg(sp.bg_1)
+                    .rounded_b(px(7.))
                     .border_t_1()
                     .border_color(sp.line)
                     .flex()

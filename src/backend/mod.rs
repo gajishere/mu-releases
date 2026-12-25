@@ -13,7 +13,9 @@ pub mod policy;
 pub mod leash;
 pub mod pool;
 pub mod review;
+pub mod task_list;
 pub mod timing;
+mod worker_run;
 pub mod workers;
 
 use anyhow::Result;
@@ -1189,6 +1191,12 @@ pub enum AgentEvent {
         session_id: String,
         wave_id: u64,
         workers: Vec<ActiveWorkerSnapshot>,
+    },
+    /// One result ahead of the rest of its wave.
+    BackgroundWaveReport {
+        session_id: String,
+        wave_id: u64,
+        synthesis: crate::backend::workers::WaveSynthesisPayload,
     },
     BackgroundWaveFinished {
         session_id: String,

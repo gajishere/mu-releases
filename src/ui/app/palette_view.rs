@@ -396,9 +396,12 @@ impl MuApp {
                 self.select_session_by_id(&session_id, cx);
             }
             PaletteAction::SetSurfaceTheme(theme) => {
-                self.config.appearance.theme = theme;
-                apply_gpui_theme(&self.config.appearance, cx);
-                let _ = self.save_config();
+                self.choose_surface(theme.into(), window, cx);
+            }
+            PaletteAction::CustomSurface => {
+                self.choose_surface(self.custom_surface(), window, cx);
+                self.open_settings(window, cx);
+                self.settings_tab = super::SettingsTab::Appearance;
             }
             PaletteAction::SetAccentHex(hex) => {
                 self.config.appearance.accent_hex = hex.clone();

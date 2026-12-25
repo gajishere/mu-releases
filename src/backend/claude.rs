@@ -230,7 +230,7 @@ pub(crate) fn claude_role_note(
                 "Take over a delegated task yourself only if a worker failed or returned unusable output, and say so."
             };
             Some(format!(
-                "Role boundary: Your assigned role is '{role}'.{brief_clause} Send each substantive job to the role WHO DOES WHAT names, and do the jobs it marks YOURS yourself. Delegate by ending your reply with a fenced `mu_delegate` JSON block and stopping; do not use built-in Agent/Task tools for that. Block shape: ```mu_delegate [{{\"role\": \"<downstream role name>\", \"task\": \"<self-contained task>\"}}] ``` (a JSON array on its own lines inside the fence; `role` is optional, `task` is required). The role list is in the delegation instructions earlier in this conversation. Direct questions and quick single-file checks may be answered directly. {closing}"
+                "Role boundary: Your assigned role is '{role}'.{brief_clause} Send each substantive job to the role WHO DOES WHAT names, and do the jobs it marks YOURS yourself. Delegate by ending your reply with a fenced `mu_delegate` JSON block and stopping; do not use built-in Agent/Task tools for that. Block shape: ```mu_delegate [{{\"role\": \"<downstream role name>\", \"task\": \"<self-contained task>\"}}] ``` (a JSON array on its own lines inside the fence; `role` is optional, `task` is required; `id`, `after`, `report` and `max_minutes` are explained in the delegation instructions). The role list is in the delegation instructions earlier in this conversation. Direct questions and quick single-file checks may be answered directly. {closing}"
             ))
         } else if has_downstream {
             Some(format!(

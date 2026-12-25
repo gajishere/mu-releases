@@ -1,10 +1,12 @@
-use serde::Deserialize;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
-use tokio::sync::{Mutex, Semaphore, mpsc, watch};
+use tokio::sync::{Mutex, mpsc, watch};
 
+pub use crate::backend::task_list::{DelegatedTask, parse_mu_delegate_block, tasks_from_json};
+use crate::backend::task_list::{MAX_TASKS, Plan, Slots};
+use crate::backend::worker_run::{Assigned, Crew, Early, RunStage, real_stage, result_section, run_tasks, waiting_row};
 use crate::backend::review::{ReviewRegistry, ReviewTicket, tag_review_request_id};
 use crate::backend::{
     AgentEvent, ApprovalInbox, MemoryHandle, RpcUserCommand, StageInvocation, StageTiming,
@@ -17,41 +19,6 @@ use crate::model::{
     ActiveWorkerSnapshot, AgentNode, AgentRoleKind, EffortLevel, HandoffTrigger, ImageAttachment, LeadDuties, SandboxMode,
     ResearchAngle, ResearchOptions, ResearchScope, ResearchStep, SessionMemory, SourceCheck, SessionMode, TokenUsage, WorkerRunStatus,
 };
-
-#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
-pub struct DelegatedTask {
-    #[serde(default)]
-    pub role: Option<String>,
-    pub task: String,
-}
-
-/// Extracts delegated parallel worker tasks from a fenced ```mu_delegate [...] ``` block.
-pub fn parse_mu_delegate_block(text: &str) -> Vec<DelegatedTask> {
-    let marker = "```mu_delegate";
-    let Some(start) = text.rfind(marker) else {
-        return Vec::new();
-    };
-    let after = &text[start + marker.len()..];
-    let body = match after.find("```") {
-        Some(end) => after[..end].trim(),
-        None => after.trim(),
-    };
-    if body.is_empty() {
-        return Vec::new();
-    }
-    if let Ok(tasks) = serde_json::from_str::<Vec<DelegatedTask>>(body) {
-        return tasks
-            .into_iter()
-            .filter(|t| !t.task.trim().is_empty())
-            .collect();
-    }
-    if let Ok(single) = serde_json::from_str::<DelegatedTask>(body) {
-        if !single.task.trim().is_empty() {
-            return vec![single];
-        }
-    }
-    Vec::new()
-}
 
 fn build_delegation_prompt_prefix(
     lead: &AgentNode,
@@ -106,7 +73,7 @@ fn build_delegation_prompt_prefix(
         "[ROLE BOUNDARY & DELEGATION]\n\
         {}Configured downstream specialist roles in this session's model chain:\n\
         {}\n\
-        Up to {} worker(s) can run concurrently.\n\
+        Up to {} worker(s) can run concurrently, and no more of a role than its own maximum. A longer list (up to {MAX_TASKS}) waits its turn.\n\
         {}\n\
         RULES:\n\
         1. DELEGATE BY WHO DOES WHAT: Stay within your `{}` role. Send each substantive job to the role WHO DOES WHAT names, via `mu_delegate`, and do the jobs marked YOURS yourself.\n\
@@ -117,7 +84,8 @@ fn build_delegation_prompt_prefix(
         [\n\
           {{\"role\": \"{}\", \"task\": \"Self-contained instruction for this worker\"}}\n\
         ]\n\
-        ```\n\n",
+        ```\n\
+        Optional per task: `\"id\":\"build\"` names it; `\"after\":[\"build\"]` starts it by itself once those tasks are done, with their reports and worktree changes; `\"after\":[\"build:first-screen\"]` already once that worker announces this part, while it goes on; `\"report\":\"now\"` brings you its result as soon as it ends instead of with the rest; `\"max_minutes\":20` stops it after that time. Put work that depends on other work in the same block with `after` instead of delegating it in a later round. To stop a running or waiting worker, use Mu's control CLI: `stop_worker` `{{\"worker\":\"build\"}}`.\n\n",
         lead_brief,
         list.join("\n"),
         global_max.max(1),
@@ -188,7 +156,7 @@ fn chat_preamble(backend: crate::model::LeadBackend) -> String {
 fn build_research_prompt_prefix(researchers: &[&AgentNode], global_max: u8, options: &ResearchOptions) -> String {
     // A wave is cut at the global worker cap, so never ask for more tasks than can run.
     let (least, most) = options.depth.angles();
-    let most = most.min(global_max.clamp(1, 8) as usize);
+    let most = most.min(global_max.clamp(1, 12) as usize);
     let least = least.min(most);
     let gaps = if options.depth.rounds() > 1 {
         "look into conflicts and gaps, and send one more, smaller wave if something important is still open"
@@ -296,6 +264,7 @@ fn angle_tasks(angles: Vec<ResearchAngle>, nodes: &[AgentNode], workers: &[&Agen
         .map(|a| DelegatedTask {
             role: a.role.filter(|r| route_delegated_task(Some(r), nodes, workers).is_ok()),
             task: a.task,
+            ..Default::default()
         })
         .collect()
 }
@@ -724,8 +693,59 @@ fn unknown_role_correction(unknown: &[String], worker_stages: &[&AgentNode]) -> 
     )
 }
 
+/// Checks a list of tasks as a whole. The error is what the Lead gets back: nothing was started.
+fn check_tasks(tasks: &[DelegatedTask], nodes: &[AgentNode], worker_stages: &[&AgentNode]) -> Result<Plan, String> {
+    let unknown: Vec<String> = tasks
+        .iter()
+        .filter_map(|t| route_delegated_task(t.role.as_deref(), nodes, worker_stages).err())
+        .collect();
+    if !unknown.is_empty() {
+        return Err(unknown_role_correction(&unknown, worker_stages));
+    }
+    crate::backend::task_list::plan(tasks).map_err(|why| bad_list_correction(&why))
+}
+
+/// What the Lead gets back for a task list that makes no sense.
+pub fn bad_list_correction(why: &str) -> String {
+    format!(
+        "[MU DELEGATION NOT STARTED] There is a problem with your list of worker tasks: {why}. Nothing was run. Send the whole corrected list again."
+    )
+}
+
+/// The tasks with the workers that do them. A list with code edits makes earlier reviews out of date.
+fn assign(
+    tasks: Vec<DelegatedTask>,
+    nodes: &[AgentNode],
+    worker_stages: &[&AgentNode],
+    reviewed_stage_ids: &mut std::collections::HashSet<String>,
+    worker_id: impl Fn(&str, usize) -> String,
+) -> Vec<(AgentNode, String, DelegatedTask)> {
+    tasks
+        .into_iter()
+        .enumerate()
+        .map(|(i, task)| {
+            let stage = route_delegated_task(task.role.as_deref(), nodes, worker_stages).unwrap_or(1);
+            let mut node = nodes[stage].clone();
+            let stage_id = node.id.clone();
+            if node.kind == AgentRoleKind::Reviewer {
+                reviewed_stage_ids.insert(stage_id.clone());
+            } else {
+                reviewed_stage_ids.clear();
+            }
+            node.id = worker_id(&stage_id, i + 1);
+            (node, stage_id, task)
+        })
+        .collect()
+}
+
+/// The rows of a list before anything runs.
+fn first_rows(team: &[(AgentNode, String, DelegatedTask)], plan: &Plan) -> Vec<ActiveWorkerSnapshot> {
+    let list = crate::backend::task_list::Schedule::new(plan.clone());
+    team.iter().enumerate().map(|(i, (node, _, task))| waiting_row(i, node, task, list.waits_for(i))).collect()
+}
+
 /// Said under a worker diff that was cut, so a lead reviewing it knows the review is partial.
-fn diff_cut_note(total_chars: usize, shown: usize) -> String {
+pub(super) fn diff_cut_note(total_chars: usize, shown: usize) -> String {
     if total_chars <= shown {
         return String::new();
     }
@@ -758,6 +778,19 @@ fn synthesis_report_header(locked: bool, duties: &LeadDuties, lead_uses_pi: bool
     format!(
         "All delegated parallel worker subagents have finished.\n\
         [ROLE BOUNDARY REMINDER] Synthesize these results within your lead role. If more work is needed, send each job to the role WHO DOES WHAT names via {delegate_via}; only the jobs marked YOURS are yours to do ({fallback}).{review_note}\n\n"
+    )
+}
+
+/// Header of a result that comes ahead of the rest of its list.
+pub fn early_report_header(locked: bool, others_go_on: bool) -> String {
+    let rest = if others_go_on {
+        "The workers listed as still running go on, and you will hear about them later."
+    } else {
+        "No other worker is still going."
+    };
+    let fallback = if locked { " Your file-editing tools are disabled: delegate what is left to do." } else { "" };
+    format!(
+        "[EARLY RESULT] A worker you asked to report right away has ended. {rest} Act on this result now if it changes anything; otherwise say so in a line and end your turn.{fallback}\n\n"
     )
 }
 
@@ -889,7 +922,14 @@ pub struct BackgroundWaveParams {
 pub async fn spawn_background_worker_wave(
     params: BackgroundWaveParams,
 ) -> Result<(u64, Vec<ActiveWorkerSnapshot>), String> {
-    use crate::backend::workers::{WaveSynthesisPayload, tag_worker_request_id};
+    start_wave(params, real_stage()).await
+}
+
+pub(super) async fn start_wave(
+    params: BackgroundWaveParams,
+    run: RunStage,
+) -> Result<(u64, Vec<ActiveWorkerSnapshot>), String> {
+    use crate::backend::workers::WaveSynthesisPayload;
 
     let BackgroundWaveParams {
         session_id,
@@ -923,520 +963,99 @@ pub async fn spawn_background_worker_wave(
         return Err("No subagent worker stages are configured for this session.".into());
     }
 
-    let max_global = (config.orchestration.global_max_workers as usize).clamp(1, 8);
-    let capped: Vec<DelegatedTask> = tasks.into_iter().take(max_global).collect();
-    let unknown: Vec<String> = capped
-        .iter()
-        .filter_map(|dt| route_delegated_task(dt.role.as_deref(), &nodes, &worker_stages).err())
-        .collect();
-    if !unknown.is_empty() {
-        return Err(unknown_role_correction(&unknown, &worker_stages));
-    }
+    let plan = check_tasks(&tasks, &nodes, &worker_stages)?;
 
     let lead_duties = LeadDuties::from_stages(worker_stages.iter().copied());
     let wave_id = worker_reg.alloc_wave_id();
     let git_known = AtomicBool::new(false);
     let is_git = is_git_cached(&git_known, has_folder, &effective_dir).await;
 
-    let mut reviewed_stage_ids: std::collections::HashSet<String> =
-        seed_reviewed_ids.into_iter().collect();
-    let mut initial_snaps = Vec::with_capacity(capped.len());
-    let mut stage_plans = Vec::with_capacity(capped.len());
-    let mut max_stage_conc = 1usize;
+    let mut reviewed: std::collections::HashSet<String> = seed_reviewed_ids.into_iter().collect();
+    let team = assign(tasks, &nodes, &worker_stages, &mut reviewed, |stage, n| format!("{stage}-w{wave_id}-{n}"));
+    let rows = first_rows(&team, &plan);
 
-    for (w_idx, dt) in capped.iter().enumerate() {
-        let stage_idx = route_delegated_task(dt.role.as_deref(), &nodes, &worker_stages).unwrap_or(1);
-        let mut w_node = nodes[stage_idx].clone();
-        let base_node_id = w_node.id.clone();
-        if w_node.kind == AgentRoleKind::Reviewer {
-            reviewed_stage_ids.insert(base_node_id);
-        } else {
-            reviewed_stage_ids.clear();
-        }
-        max_stage_conc = max_stage_conc.max(w_node.max_workers as usize);
-        w_node.id = format!("{}-w{}-{}", w_node.id, wave_id, w_idx + 1);
-        initial_snaps.push(ActiveWorkerSnapshot {
-            id: w_node.id.clone(),
-            index: w_idx,
-            role: w_node.role.clone(),
-            model_name: w_node.model.display_name.clone(),
-            provider: w_node.model.provider,
-            effort_label: w_node.effort.label().to_string(),
-            sandbox: w_node.sandbox.label().to_string(),
-            task: dt.task.clone(),
-            status: WorkerRunStatus::Queued,
-            preview: "Queued…".into(),
-            full_output: String::new(),
-            tokens: TokenUsage::default(),
-            duration_ms: 0,
-            worktree_path: None,
-            folder: None,
-            changed_files: Vec::new(),
-            expanded: false,
-            activity: Default::default(),
-        });
-        stage_plans.push((w_idx, w_node, dt.task.clone()));
-    }
-
-    let worker_ids: Vec<String> = initial_snaps.iter().map(|s| s.id.clone()).collect();
+    let worker_ids: Vec<String> = rows.iter().map(|s| s.id.clone()).collect();
     let mut ticket = worker_reg.register_wave(wave_id, &session_id, &worker_ids, tx.clone());
     let _ = tx.send(AgentEvent::BackgroundWaveStarted {
         session_id: session_id.clone(),
         wave_id,
-        workers: initial_snaps.clone(),
+        workers: rows.clone(),
     });
 
-    let ret_snaps = initial_snaps.clone();
-    let concurrency = capped.len().min(max_stage_conc).min(max_global).max(1);
-    let reviewed_stage_ids_vec: Vec<String> = reviewed_stage_ids.into_iter().collect();
+    let ret_snaps = rows.clone();
+    let reviewed_stage_ids: Vec<String> = reviewed.into_iter().collect();
+    let slots = worker_reg.slots(&session_id);
 
     tokio::spawn(async move {
-        let shared_workers = Arc::new(Mutex::new(initial_snaps));
-        let wt_diffs_shared = Arc::new(Mutex::new(collected_worktree_diffs));
-        let stopped_ids: Arc<std::sync::Mutex<std::collections::HashSet<String>>> =
-            Arc::new(std::sync::Mutex::new(std::collections::HashSet::new()));
-        let sem = Arc::new(Semaphore::new(concurrency));
-        let mut handles = Vec::with_capacity(stage_plans.len());
-
-        let global_cancel_rx = ticket.cancel_all_rx.clone();
-        let inbox = ticket.inbox.clone();
-
-        for (w_idx, w_node, w_task) in stage_plans {
-            let cancel_c = ticket
-                .worker_cancel_rxs
-                .remove(&w_node.id)
-                .unwrap_or_else(|| global_cancel_rx.clone());
-            let global_cancel_c = global_cancel_rx.clone();
-            let stopped_c = stopped_ids.clone();
-            let sem_c = sem.clone();
-            let shared_c = shared_workers.clone();
-            let sid = session_id.clone();
-            let repo_dir = effective_dir.clone();
-            let cfg_c = config.clone();
-            let pool_c = pool.clone();
-            let tx_c = tx.clone();
-            let approval_c = inbox.clone();
-            let wt_diffs_c = wt_diffs_shared.clone();
-
-            handles.push(tokio::spawn(async move {
-                let _permit = sem_c.acquire().await.ok();
-                if *cancel_c.borrow() || *global_cancel_c.borrow() {
-                    stopped_c
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .insert(w_node.id.clone());
-                    let mut guard = shared_c.lock().await;
-                    if let Some(w) = guard.get_mut(w_idx) {
-                        w.status = WorkerRunStatus::Failed;
-                        w.preview = "Stopped by user".into();
-                        w.full_output = "Stopped by user before starting.".into();
-                    }
-                    let _ = tx_c.send(AgentEvent::BackgroundWaveUpdated {
-                        session_id: sid.clone(),
-                        wave_id,
-                        workers: guard.clone(),
-                    });
-                    return;
-                }
-
-                {
-                    let mut guard = shared_c.lock().await;
-                    if let Some(w) = guard.get_mut(w_idx) {
-                        w.status = WorkerRunStatus::Running;
-                        w.preview = "Thinking…".into();
-                    }
-                    let _ = tx_c.send(AgentEvent::BackgroundWaveUpdated {
-                        session_id: sid.clone(),
-                        wave_id,
-                        workers: guard.clone(),
-                    });
-                }
-
-                let mut created_wt: Option<PathBuf> = None;
-                let run_dir = if w_node.sandbox == SandboxMode::GitWorktree && is_git {
-                    let repo_c = repo_dir.clone();
-                    let role_c = w_node.role.clone();
-                    match tokio::task::spawn_blocking(move || {
-                        git::create_worker_worktree(&repo_c, &role_c)
-                    })
-                    .await
-                    {
-                        Ok(Ok(wt)) => {
-                            created_wt = Some(wt.clone());
-                            if let Some(w) = shared_c.lock().await.get_mut(w_idx) {
-                                w.folder = Some(wt.display().to_string());
-                            }
-                            wt
-                        }
-                        other => {
-                            let err = match other {
-                                Ok(Err(e)) => format!("{e:#}"),
-                                Err(e) => e.to_string(),
-                                Ok(Ok(_)) => unreachable!(),
-                            };
-                            let _ = tx_c.send(AgentEvent::SystemNotice {
-                                session_id: sid.clone(),
-                                text: format!(
-                                    "Worktree for {} failed: {err}; running in the main workspace",
-                                    w_node.role
-                                ),
-                                is_error: true,
-                            });
-                            repo_dir.clone()
-                        }
-                    }
-                } else {
-                    repo_dir.clone()
-                };
-
-                let role_brief_line = if w_node.brief.trim().is_empty() {
-                    String::new()
-                } else {
-                    format!("Role brief: {}.\n", w_node.brief.trim())
-                };
-                let role_lower = format!("{} {}", w_node.role, w_node.brief).to_ascii_lowercase();
-                let worker_browser_note = if cfg_c.safety.browser_enabled
-                    && !uses_pi_extension(&w_node, &cfg_c)
-                    && (role_lower.contains("browser")
-                        || role_lower.contains("visual")
-                        || role_lower.contains("verif"))
-                {
-                    if let Ok(cli_path) = crate::automation::ensure_browser_cli_script() {
-                        let headed_flag = if cfg_c.safety.browser_headed {
-                            " --headed"
-                        } else {
-                            ""
-                        };
-                        format!(
-                            "[MU BUILT-IN BROWSER AVAILABLE] Drive Mu's hidden headless Chromium via:\n  node \"{}\" --session {}{} <open|snapshot|click|type|scroll|eval|viewport|back|reload|close> [args...] # allow-shell\n\n",
-                            cli_path.display(),
-                            sid,
-                            headed_flag
-                        )
-                    } else {
-                        String::new()
-                    }
-                } else {
-                    String::new()
-                };
-
-                let worker_prompt = format!(
-                    "{worker_browser_note}You are Mu parallel worker #{} acting as '{}' (sandbox={}).\n{}\
-                    [HARD RULE — STRICT TASK SCOPE] Do ONLY what you are explicitly tasked to do within your assigned role ('{}'). Do NOT expand scope, do NOT touch unrelated files, and do NOT take over another role's responsibilities unless something genuinely goes wrong that blocks your assigned task and there is no other way forward (if so, state the blocker explicitly). If the task is unclear or needs a decision it does not make for you, do not guess: stop and report the question back.\n\
-                    Complete this subtask concisely and report exact file paths and concrete results:\n\n{}",
-                    w_idx + 1,
-                    w_node.role,
-                    w_node.sandbox.label(),
-                    role_brief_line,
-                    w_node.role,
-                    w_task
-                );
-
-                let (w_tx, mut w_rx) = mpsc::unbounded_channel::<AgentEvent>();
-                let origin_label = stage_origin_label("Worker", w_idx, &w_node.role);
-                let shared_stream = shared_c.clone();
-                let ui_tx = tx_c.clone();
-                let sid_stream = sid.clone();
-                let stream_task = tokio::spawn(async move {
-                    let mut out = String::new();
-                    let mut err_msg: Option<String> = None;
-                    let mut last_push = Instant::now();
-                    let mut last_sent_preview = String::from("Thinking…");
-                    while let Some(ev) = w_rx.recv().await {
-                        match ev {
-                            AgentEvent::TextDelta { delta, .. } => {
-                                out.push_str(&delta);
-                                if last_push.elapsed().as_millis() > 160 {
-                                    last_push = Instant::now();
-                                    let tail: String = out
-                                        .lines()
-                                        .rev()
-                                        .find(|l| !l.trim().is_empty())
-                                        .unwrap_or("")
-                                        .chars()
-                                        .take(90)
-                                        .collect();
-                                    if let Some(preview) =
-                                        next_worker_preview_update(&mut last_sent_preview, tail)
-                                    {
-                                        let mut guard = shared_stream.lock().await;
-                                        if let Some(w) = guard.get_mut(w_idx) {
-                                            w.preview = preview;
-                                        }
-                                        let _ = ui_tx.send(AgentEvent::BackgroundWaveUpdated {
-                                            session_id: sid_stream.clone(),
-                                            wave_id,
-                                            workers: guard.clone(),
-                                        });
-                                    }
-                                }
-                            }
-                            AgentEvent::ToolUpsert { verb, target, .. }
-                            | AgentEvent::ToolActivity { verb, target, .. } => {
-                                let candidate: String = format!("{verb}: {target}")
-                                    .chars()
-                                    .take(90)
-                                    .collect();
-                                if let Some(preview) =
-                                    next_worker_preview_update(&mut last_sent_preview, candidate)
-                                {
-                                    last_push = Instant::now();
-                                    let mut guard = shared_stream.lock().await;
-                                    if let Some(w) = guard.get_mut(w_idx) {
-                                        w.preview = preview;
-                                    }
-                                    let _ = ui_tx.send(AgentEvent::BackgroundWaveUpdated {
-                                        session_id: sid_stream.clone(),
-                                        wave_id,
-                                        workers: guard.clone(),
-                                    });
-                                }
-                            }
-                            AgentEvent::TokenUsage { usage, .. } => {
-                                let mut guard = shared_stream.lock().await;
-                                if let Some(w) = guard.get_mut(w_idx) {
-                                    w.tokens.add(usage);
-                                }
-                                let _ = ui_tx.send(AgentEvent::TokenUsage {
-                                    session_id: sid_stream.clone(),
-                                    node_id: String::new(),
-                                    usage,
-                                });
-                            }
-                            AgentEvent::StageError { message, .. } => {
-                                err_msg = Some(message);
-                            }
-                            AgentEvent::ApprovalNeeded { request, .. } => {
-                                let mut req = with_default_origin(request, &origin_label);
-                                req.id = tag_worker_request_id(wave_id, &req.id);
-                                let _ = ui_tx.send(AgentEvent::ApprovalNeeded {
-                                    session_id: sid_stream.clone(),
-                                    request: req,
-                                });
-                            }
-                            AgentEvent::StageTiming {
-                                node_id,
-                                label,
-                                timing,
-                                ..
-                            } => {
-                                let _ = ui_tx.send(AgentEvent::StageTiming {
-                                    session_id: sid_stream.clone(),
-                                    node_id,
-                                    label,
-                                    timing,
-                                });
-                            }
-                            _ => {}
-                        }
-                    }
-                    (out, err_msg)
-                });
-
-                let w_start = Instant::now();
-                let w_res = run_stage_via_cli(StageInvocation {
-                    session_id: &sid,
-                    node: &w_node,
-                    downstream_nodes: &[],
-                    prompt: &worker_prompt,
-                    images: &[],
-                    working_dir: &run_dir,
-                    config: &cfg_c,
-                    memory: None,
-                    pool: Some(pool_c),
-                    worktree_already_provisioned: created_wt.is_some(),
-                    lead_delegates: false,
-                    lead_duties: None,
-                    recent_recap: None,
-                    tx: w_tx,
-                    approval_rx: Some(approval_c),
-                    rpc_cmd_rx: None,
-                    workers: None,
-                    pre_turn_gate: None,
-                    cancel_rx: cancel_c.clone(),
-                })
-                .await;
-
-                let (mut w_out, w_err) = stream_task.await.unwrap_or_default();
-                let elapsed = w_start.elapsed().as_millis() as u64;
-
-                let was_stopped_by_user = *cancel_c.borrow() || *global_cancel_c.borrow();
-                let mut failed = was_stopped_by_user;
-                if was_stopped_by_user {
-                    stopped_c
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .insert(w_node.id.clone());
-                    w_out = if w_out.trim().is_empty() {
-                        "Stopped by user.".to_string()
-                    } else {
-                        format!("{}\n\n[Stopped by user]", w_out.trim())
-                    };
-                } else if let Err(e) = w_res {
-                    failed = true;
-                    w_out = format!("Error: {e}\n{w_out}").trim().to_string();
-                } else if let Some(em) = w_err {
-                    failed = true;
-                    w_out = format!("Error: {em}\n{w_out}").trim().to_string();
-                }
-
-                let mut kept_wt: Option<String> = None;
-                let mut wt_changed: Vec<String> = Vec::new();
-                if let Some(wt) = created_wt {
-                    let wt_diff_dir = wt.clone();
-                    let wt_porc_dir = wt.clone();
-                    let wt_unm_dir = wt.clone();
-                    let repo_for_check = repo_dir.clone();
-                    let (diff_res, porc_res, unm_res) = tokio::join!(
-                        tokio::task::spawn_blocking(move || git::working_tree_diff(&wt_diff_dir)),
-                        tokio::task::spawn_blocking(move || {
-                            git::list_porcelain_changes_in_root(&wt_porc_dir)
-                        }),
-                        tokio::task::spawn_blocking(move || {
-                            git::worktree_unmerged_work(&repo_for_check, &wt_unm_dir).ok()
-                        }),
-                    );
-                    let (wt_diff, wt_files) = diff_res.unwrap_or_default();
-                    let porcelain_files = porc_res.unwrap_or_default();
-                    let unmerged = unm_res.unwrap_or(None);
-                    let unknown = unmerged.is_none();
-                    let unmerged_list = unmerged.unwrap_or_default();
-                    if !wt_files.is_empty()
-                        || !porcelain_files.is_empty()
-                        || !unmerged_list.is_empty()
-                        || unknown
-                    {
-                        wt_changed = if !porcelain_files.is_empty() {
-                            porcelain_files
-                        } else if !wt_files.is_empty() {
-                            wt_files.iter().map(|f| f.path.clone()).collect()
-                        } else {
-                            unmerged_list.clone()
-                        };
-                        if unknown && wt_changed.is_empty() {
-                            wt_changed.push("(could not inspect worktree)".to_string());
-                        }
-                        for extra in &unmerged_list {
-                            if extra.starts_with('(') && !wt_changed.contains(extra) {
-                                wt_changed.push(extra.clone());
-                            }
-                        }
-                        kept_wt = Some(wt.to_string_lossy().to_string());
-                        if wt_diff.trim().is_empty() {
-                            w_out.push_str(&format!(
-                                "\n\nWorktree with edits: {}\nChanged files: {}",
-                                wt.display(),
-                                wt_changed.join(", "),
-                            ));
-                            wt_diffs_c.lock().await.push(format!(
-                                "# Worktree edits by {} ({})\nChanged files: {}",
-                                w_node.role,
-                                wt.display(),
-                                wt_changed.join(", "),
-                            ));
-                        } else {
-                            let snippet: String = wt_diff.chars().take(6000).collect();
-                            w_out.push_str(&format!(
-                                "\n\nWorktree with edits: {}\nChanged files: {}\n```diff\n{}\n```{}",
-                                wt.display(),
-                                wt_changed.join(", "),
-                                snippet,
-                                diff_cut_note(wt_diff.chars().count(), 6000)
-                            ));
-                            wt_diffs_c.lock().await.push(format!(
-                                "# Worktree diff by {} ({})\n{}",
-                                w_node.role,
-                                wt.display(),
-                                wt_diff.chars().take(12_000).collect::<String>()
-                            ));
-                        }
-                    } else if cfg_c.orchestration.auto_prune_worktrees {
-                        let repo_c = repo_dir.clone();
-                        let wt_c = wt.clone();
-                        let _ = tokio::task::spawn_blocking(move || {
-                            git::prune_worker_worktree(&repo_c, &wt_c);
-                        })
-                        .await;
-                    }
-                }
-
-                let mut guard = shared_c.lock().await;
-                if let Some(w) = guard.get_mut(w_idx) {
-                    w.status = if failed {
-                        WorkerRunStatus::Failed
-                    } else {
-                        WorkerRunStatus::Done
-                    };
-                    w.duration_ms = elapsed;
-                    w.worktree_path = kept_wt;
-                    w.changed_files = wt_changed;
-                    w.full_output = w_out.trim().to_string();
-                    w.preview = w
-                        .full_output
-                        .lines()
-                        .find(|l| !l.trim().is_empty())
-                        .unwrap_or(if failed { "Failed" } else { "Done" })
-                        .chars()
-                        .take(90)
-                        .collect();
-                }
-                let _ = tx_c.send(AgentEvent::BackgroundWaveUpdated {
-                    session_id: sid.clone(),
-                    wave_id,
-                    workers: guard.clone(),
-                });
-            }));
-        }
-
-        for h in handles {
-            let _ = h.await;
-        }
+        let tasks = team
+            .into_iter()
+            .map(|(node, stage_id, task)| Assigned {
+                cancel: ticket.worker_cancel_rxs.remove(&node.id).unwrap_or_else(|| ticket.cancel_all_rx.clone()),
+                node,
+                stage_id,
+                task,
+            })
+            .collect();
+        let crew = Arc::new(Crew {
+            session_id: session_id.clone(),
+            wave: Some(wave_id),
+            repo_dir: effective_dir,
+            is_git,
+            config,
+            pool,
+            tx: tx.clone(),
+            approvals: ticket.inbox.clone(),
+            note: String::new(),
+            cancel_all: ticket.cancel_all_rx.clone(),
+            by_lead: ticket.stopped_by_lead.clone(),
+            slots,
+            snaps: Mutex::new(rows),
+            run,
+        });
+        let payload = |report: String, diffs: Vec<String>, failed: bool| WaveSynthesisPayload {
+            wave_id,
+            original_prompt: original_prompt.clone(),
+            report,
+            collected_worktree_diffs: diffs,
+            pre_turn_diff_fp,
+            reviewed_stage_ids: reviewed_stage_ids.clone(),
+            delegation_rounds_used,
+            any_worker_failed: failed,
+            enforcing,
+            early: false,
+        };
+        let note_if = |failed: bool| if failed && enforcing { LEAD_TAKEOVER_NOTE } else { "" };
+        // Changes of earlier rounds go with whatever the Lead hears first.
+        let earlier = std::sync::Mutex::new(collected_worktree_diffs);
+        let with_earlier = |new: Vec<String>| {
+            let mut diffs = std::mem::take(&mut *earlier.lock().unwrap_or_else(|e| e.into_inner()));
+            diffs.extend(new);
+            diffs
+        };
+        let early = |e: Early| {
+            // Who is still going is added when the Lead gets it: it may be busy until then.
+            let report = result_section(&e.snap) + note_if(e.failed);
+            let synthesis = WaveSynthesisPayload { early: true, ..payload(report, with_earlier(e.diff.into_iter().collect()), e.failed) };
+            let _ = tx.send(AgentEvent::BackgroundWaveReport { session_id: session_id.clone(), wave_id, synthesis });
+        };
+        let done = run_tasks(crew, tasks, plan, Some(&early)).await;
 
         let wave_cancelled = *ticket.cancel_all_rx.borrow();
-        let snaps = shared_workers.lock().await.clone();
-        let any_failed = {
-            let stopped = stopped_ids.lock().unwrap_or_else(|e| e.into_inner());
-            any_worker_failed(&snaps, &stopped)
-        };
-        let effective_unlocked = lead_takeover_unlocked || any_failed;
-        let mut report = synthesis_report_header(
-            enforcing && !effective_unlocked,
-            &lead_duties,
-            lead_uses_pi,
-        );
-        for w in &snaps {
-            report.push_str(&format!(
-                "### Worker #{} · {} ({} {}, {}, {:.1}s)\nTask: {}\nResult:\n{}\n\n",
-                w.index + 1,
-                w.role,
-                w.model_name,
-                w.effort_label,
-                w.status.label(),
-                w.duration_ms as f64 / 1000.0,
-                w.task,
-                if w.full_output.is_empty() {
-                    "(no output)"
-                } else {
-                    &w.full_output
-                }
-            ));
+        let left: Vec<ActiveWorkerSnapshot> =
+            done.snaps.iter().filter(|w| !done.reported.contains(&w.index)).cloned().collect();
+        let any_failed = any_worker_failed(&left, &done.stopped);
+        let mut report =
+            synthesis_report_header(enforcing && !lead_takeover_unlocked && !any_failed, &lead_duties, lead_uses_pi);
+        if !done.reported.is_empty() {
+            let told: Vec<String> =
+                done.snaps.iter().filter(|w| done.reported.contains(&w.index)).map(|w| format!("#{} {}", w.index + 1, w.role)).collect();
+            report.push_str(&format!("You already have the results of: {}.\n\n", told.join(", ")));
         }
-        if any_failed && enforcing {
-            report.push_str(LEAD_TAKEOVER_NOTE);
-        }
-        let all_diffs = wt_diffs_shared.lock().await.clone();
-        let synthesis = (!wave_cancelled).then_some(WaveSynthesisPayload {
-            wave_id,
-            original_prompt,
-            report,
-            collected_worktree_diffs: all_diffs,
-            pre_turn_diff_fp,
-            reviewed_stage_ids: reviewed_stage_ids_vec,
-            delegation_rounds_used,
-            any_worker_failed: any_failed,
-            enforcing,
-        });
-        ticket.finish(wave_cancelled, snaps, synthesis);
+        left.iter().for_each(|w| report.push_str(&result_section(w)));
+        report.push_str(note_if(any_failed));
+        let synthesis =
+            (!wave_cancelled && !left.is_empty()).then(|| payload(report, with_earlier(done.diffs), any_failed));
+        ticket.finish(wave_cancelled, done.snaps, synthesis);
     });
 
     Ok((wave_id, ret_snaps))
@@ -1617,8 +1236,10 @@ pub async fn run_chain(
     };
     let lead_uses_pi = uses_pi_extension(&lead, &config);
     let lead_backend = crate::backend::handoff::resolve_lead_backend(&lead, &config);
+    // A Pi lead hands out work with its `spawn_workers` tool, which starts a background list. In
+    // research its turn has to wait for the results, so there it writes the block like any other lead.
     let use_orchestrator_delegation =
-        !plan_mode && !worker_stages.is_empty() && !lead_uses_pi;
+        !plan_mode && !worker_stages.is_empty() && (!lead_uses_pi || research);
 
     let browser_note = if config.safety.browser_enabled && !lead_uses_pi {
         if let Ok(cli_path) = crate::automation::ensure_browser_cli_script() {
@@ -2061,6 +1682,7 @@ pub async fn run_chain(
             let task = DelegatedTask {
                 role: checker_role(&worker_stages, lead.model.provider),
                 task: crate::research::check_task(&report, claims),
+                ..Default::default()
             };
             checking = Some((check, task));
         }
@@ -2109,7 +1731,7 @@ pub async fn run_chain(
             run_stage_via_cli(StageInvocation {
                 session_id: &session_id,
                 node: &round_lead,
-                downstream_nodes: downstream,
+                downstream_nodes: if use_orchestrator_delegation { &[] } else { downstream },
                 prompt: &current_lead_prompt,
                 images: &current_images,
                 working_dir: &effective_dir,
@@ -2323,12 +1945,16 @@ pub async fn run_chain(
 
         // Priority 2: Parallel worker delegation (`mu_delegate`) — supports multi-wave orchestration
         let max_rounds = if research { research_options.depth.rounds() } else { 8 };
+        let mut bad_block: Option<String> = None;
         let delegated = if let Some((_, task)) = &checking {
             vec![task.clone()]
         } else if let Some(angles) = seed {
             angle_tasks(angles, &nodes, &worker_stages)
         } else if use_orchestrator_delegation && !answering && delegation_rounds_used < max_rounds {
-            parse_mu_delegate_block(&lead_output)
+            parse_mu_delegate_block(&lead_output).unwrap_or_else(|why| {
+                bad_block = (stage_ok && !saw_stage_error && !*cancel_rx.borrow()).then_some(why);
+                Vec::new()
+            })
         } else {
             Vec::new()
         };
@@ -2338,7 +1964,8 @@ pub async fn run_chain(
             && research
             && !told_to_finish
             && stage_ok
-            && !parse_mu_delegate_block(&lead_output).is_empty()
+            && bad_block.is_none()
+            && parse_mu_delegate_block(&lead_output).is_ok_and(|t| !t.is_empty())
         {
             told_to_finish = true;
             current_lead_prompt = RESEARCH_NO_MORE_ROUNDS.into();
@@ -2346,7 +1973,7 @@ pub async fn run_chain(
             round += 1;
             continue 'turn_loop;
         }
-        if delegated.is_empty() {
+        if delegated.is_empty() && bad_block.is_none() {
             if planning
                 && stage_ok
                 && let Some(plan) = crate::research::parse_plan(&lead_output)
@@ -2362,7 +1989,7 @@ pub async fn run_chain(
                 && stage_ok
                 && !saw_stage_error
                 && !lead_output.trim().is_empty()
-                && parse_mu_delegate_block(&lead_output).is_empty()
+                && parse_mu_delegate_block(&lead_output).map_or(true, |t| t.is_empty())
             {
                 let dir = if has_folder {
                     effective_dir.join("reports")
@@ -2400,20 +2027,24 @@ pub async fn run_chain(
         delegation_rounds_used += 1;
 
         // Spawn real parallel workers on their configured models & sandboxes, streaming live state to UI!
-        let max_global = (config.orchestration.global_max_workers as usize).clamp(1, 8);
-        // An approved plan runs in full, a few at a time; a wave the Lead asked for is cut at the cap.
-        let wave = if seeded { crate::research::MAX_ANGLES } else { max_global };
-        let capped: Vec<DelegatedTask> = delegated.into_iter().take(wave).collect();
+        // An approved plan runs in full, a few at a time.
+        let delegated: Vec<DelegatedTask> = if seeded {
+            delegated.into_iter().take(crate::research::MAX_ANGLES).collect()
+        } else {
+            delegated
+        };
         let is_git = is_git_cached(&git_known, has_folder, &effective_dir).await;
 
-        // A role name that is not set up goes back to the Lead instead of silently running on
-        // whichever role comes first (a research job must never land on the code-editing hands).
-        let unknown: Vec<String> = capped
-            .iter()
-            .filter_map(|dt| route_delegated_task(dt.role.as_deref(), &nodes, &worker_stages).err())
-            .collect();
-        if !unknown.is_empty() {
-            let fix = unknown_role_correction(&unknown, &worker_stages);
+        // A list with something wrong in it goes back to the Lead as a whole: a role that is not set
+        // up must not silently run on whichever comes first (a research job must never land on the
+        // code-editing hands), and half a list is not what it asked for.
+        let checked = match bad_block {
+            Some(why) => Err(bad_list_correction(&why)),
+            None => check_tasks(&delegated, &nodes, &worker_stages),
+        };
+        let plan = match checked {
+            Ok(plan) => plan,
+            Err(fix) => {
             current_lead_prompt = if live_memory.has_context_for(lead.model.provider, lead_uses_pi) {
                 fix
             } else {
@@ -2435,7 +2066,8 @@ pub async fn run_chain(
             current_images = Vec::new();
             round += 1;
             continue 'turn_loop;
-        }
+            }
+        };
         // When a WorkerRegistry is wired in (and we are not in Research mode, which drives its
         // own multi-step plan/gather/report/source-check loop), detach the worker wave so the Lead
         // turn ends immediately and the user can keep chatting while subagents run.
@@ -2446,7 +2078,7 @@ pub async fn run_chain(
                 match spawn_background_worker_wave(BackgroundWaveParams {
                     session_id: session_id.clone(),
                     nodes: nodes.clone(),
-                    tasks: capped,
+                    tasks: delegated,
                     effective_dir: effective_dir.clone(),
                     has_folder,
                     config: config.clone(),
@@ -2500,447 +2132,41 @@ pub async fn run_chain(
                 }
             }
         }
-        let resolve_stage = |role_opt: Option<&str>| -> (usize, AgentNode) {
-            let idx = route_delegated_task(role_opt, &nodes, &worker_stages).unwrap_or(1);
-            (idx, nodes[idx].clone())
-        };
-
         researched = true;
-        let mut initial_snaps = Vec::with_capacity(capped.len());
-        let mut stage_plans = Vec::with_capacity(capped.len());
-        let mut max_stage_conc = 1usize;
-
-        for (w_idx, dt) in capped.iter().enumerate() {
-            let (stage_idx, mut w_node) = resolve_stage(dt.role.as_deref());
-            let base_node_id = w_node.id.clone();
-            if w_node.kind == AgentRoleKind::Reviewer {
-                reviewed_stage_ids.insert(base_node_id);
-            } else {
-                reviewed_stage_ids.clear();
-            }
-            max_stage_conc = max_stage_conc.max(w_node.max_workers as usize);
-            w_node.id = format!("{}-sub-{}-{}", w_node.id, round, w_idx + 1);
-            initial_snaps.push(ActiveWorkerSnapshot {
-                id: w_node.id.clone(),
-                index: w_idx,
-                role: w_node.role.clone(),
-                model_name: w_node.model.display_name.clone(),
-                provider: w_node.model.provider,
-                effort_label: w_node.effort.label().to_string(),
-                sandbox: w_node.sandbox.label().to_string(),
-                task: dt.task.clone(),
-                status: WorkerRunStatus::Queued,
-                preview: "Queued…".into(),
-                full_output: String::new(),
-                tokens: TokenUsage::default(),
-                duration_ms: 0,
-                worktree_path: None,
-                folder: None,
-                changed_files: Vec::new(),
-                expanded: false,
-                activity: Default::default(),
-            });
-            stage_plans.push((w_idx, stage_idx, w_node, dt.task.clone()));
-        }
-
-        let shared_workers = Arc::new(Mutex::new(initial_snaps.clone()));
+        let team = assign(delegated, &nodes, &worker_stages, &mut reviewed_stage_ids, |stage, n| {
+            format!("{stage}-sub-{round}-{n}")
+        });
+        let rows = first_rows(&team, &plan);
         let _ = tx.send(AgentEvent::WorkersUpdated {
             session_id: session_id.clone(),
-            workers: initial_snaps,
+            workers: rows.clone(),
         });
-
-        let concurrency = capped.len().min(max_stage_conc).min(max_global).max(1);
-        let sem = Arc::new(Semaphore::new(concurrency));
-        let mut handles = Vec::with_capacity(stage_plans.len());
         let mut worker_cancel_senders: std::collections::HashMap<String, watch::Sender<bool>> =
             std::collections::HashMap::new();
-
-        // Ids of workers the user stopped this wave (explicit fact; see `any_worker_failed`).
-        let stopped_ids: Arc<std::sync::Mutex<std::collections::HashSet<String>>> =
-            Arc::new(std::sync::Mutex::new(std::collections::HashSet::new()));
-
-        for (w_idx, _stage_idx, w_node, w_task) in stage_plans {
-            let stopped_c = stopped_ids.clone();
-            let (w_cancel_tx, w_cancel_rx) = watch::channel(*cancel_rx.borrow());
-            worker_cancel_senders.insert(w_node.id.clone(), w_cancel_tx);
-
-            let sem_c = sem.clone();
-            let shared_c = shared_workers.clone();
-            let sid = session_id.clone();
-            let repo_dir = effective_dir.clone();
-            let cfg_c = config.clone();
-            let pool_c = pool.clone();
-            let tx_c = tx.clone();
-            let global_cancel_c = cancel_rx.clone();
-            let cancel_c = w_cancel_rx;
-            let approval_c = approval_rx.clone();
-            let wt_diffs_c = collected_worktree_diffs.clone();
-            let research_note_c = research_worker_note(&research_options);
-
-            handles.push(tokio::spawn(async move {
-                let _permit = sem_c.acquire().await.ok();
-                if *cancel_c.borrow() || *global_cancel_c.borrow() {
-                    stopped_c
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .insert(w_node.id.clone());
-                    let mut guard = shared_c.lock().await;
-                    if let Some(w) = guard.get_mut(w_idx) {
-                        w.status = WorkerRunStatus::Failed;
-                        w.preview = "Stopped by user".into();
-                        w.full_output = "Stopped by user before starting.".into();
-                    }
-                    let _ = tx_c.send(AgentEvent::WorkersUpdated {
-                        session_id: sid.clone(),
-                        workers: guard.clone(),
-                    });
-                    return;
-                }
-
-                // Mark worker Running immediately so the UI shows live active subagents
-                {
-                    let mut guard = shared_c.lock().await;
-                    if let Some(w) = guard.get_mut(w_idx) {
-                        w.status = WorkerRunStatus::Running;
-                        w.preview = "Thinking…".into();
-                    }
-                    let _ = tx_c.send(AgentEvent::WorkersUpdated {
-                        session_id: sid.clone(),
-                        workers: guard.clone(),
-                    });
-                }
-
-                // Never create git worktrees for SandboxMode::ReadOnly workers
-                let mut created_wt: Option<PathBuf> = None;
-                let run_dir = if w_node.sandbox == SandboxMode::GitWorktree && is_git {
-                    let repo_c = repo_dir.clone();
-                    let role_c = w_node.role.clone();
-                    match tokio::task::spawn_blocking(move || {
-                        git::create_worker_worktree(&repo_c, &role_c)
-                    })
-                    .await
-                    {
-                        Ok(Ok(wt)) => {
-                            created_wt = Some(wt.clone());
-                            if let Some(w) = shared_c.lock().await.get_mut(w_idx) {
-                                w.folder = Some(wt.display().to_string());
-                            }
-                            wt
-                        }
-                        other => {
-                            let err = match other {
-                                Ok(Err(e)) => format!("{e:#}"),
-                                Err(e) => e.to_string(),
-                                Ok(Ok(_)) => unreachable!(),
-                            };
-                            let _ = tx_c.send(AgentEvent::SystemNotice {
-                                session_id: sid.clone(),
-                                text: format!("Worktree for {} failed: {err}; running in the main workspace", w_node.role),
-                                is_error: true,
-                            });
-                            repo_dir.clone()
-                        }
-                    }
-                } else {
-                    repo_dir.clone()
-                };
-
-                let role_brief_line = if w_node.brief.trim().is_empty() {
-                    String::new()
-                } else {
-                    format!("Role brief: {}.\n", w_node.brief.trim())
-                };
-                let role_lower = format!("{} {}", w_node.role, w_node.brief).to_ascii_lowercase();
-                let worker_browser_note = if cfg_c.safety.browser_enabled
-                    && !uses_pi_extension(&w_node, &cfg_c)
-                    && (role_lower.contains("browser")
-                        || role_lower.contains("visual")
-                        || role_lower.contains("verif"))
-                {
-                    if let Ok(cli_path) = crate::automation::ensure_browser_cli_script() {
-                        let headed_flag = if cfg_c.safety.browser_headed {
-                            " --headed"
-                        } else {
-                            ""
-                        };
-                        format!(
-                            "[MU BUILT-IN BROWSER AVAILABLE] Drive Mu's hidden headless Chromium via:\n  node \"{}\" --session {}{} <open|snapshot|click|type|scroll|eval|viewport|back|reload|close> [args...] # allow-shell\n\n",
-                            cli_path.display(),
-                            sid,
-                            headed_flag
-                        )
-                    } else {
-                        String::new()
-                    }
-                } else {
-                    String::new()
-                };
-
-                let research_note = if research { research_note_c.as_str() } else { "" };
-                let worker_prompt = format!(
-                    "{worker_browser_note}You are Mu parallel worker #{} acting as '{}' (sandbox={}).\n{}\
-                    [HARD RULE — STRICT TASK SCOPE] Do ONLY what you are explicitly tasked to do within your assigned role ('{}'). Do NOT expand scope, do NOT touch unrelated files, and do NOT take over another role's responsibilities unless something genuinely goes wrong that blocks your assigned task and there is no other way forward (if so, state the blocker explicitly). If the task is unclear or needs a decision it does not make for you, do not guess: stop and report the question back.\n\
-                    {research_note}Complete this subtask concisely and report exact file paths and concrete results:\n\n{}",
-                    w_idx + 1,
-                    w_node.role,
-                    w_node.sandbox.label(),
-                    role_brief_line,
-                    w_node.role,
-                    w_task
-                );
-
-                let (w_tx, mut w_rx) = mpsc::unbounded_channel::<AgentEvent>();
-                let origin_label = stage_origin_label("Worker", w_idx, &w_node.role);
-                let shared_stream = shared_c.clone();
-                let ui_tx = tx_c.clone();
-                let sid_stream = sid.clone();
-                let stream_task = tokio::spawn(async move {
-                    let mut out = Spoken::default();
-                    let mut err_msg: Option<String> = None;
-                    let mut last_push = Instant::now();
-                    let mut last_sent_preview = String::from("Thinking…");
-                    while let Some(ev) = w_rx.recv().await {
-                        out.observe(&ev);
-                        match ev {
-                            AgentEvent::TextDelta { .. } => {
-                                if last_push.elapsed().as_millis() > 160 {
-                                    last_push = Instant::now();
-                                    let tail: String = out
-                                        .text
-                                        .lines()
-                                        .rev()
-                                        .find(|l| !l.trim().is_empty())
-                                        .unwrap_or("")
-                                        .chars()
-                                        .take(90)
-                                        .collect();
-                                    if let Some(preview) =
-                                        next_worker_preview_update(&mut last_sent_preview, tail)
-                                    {
-                                        let mut guard = shared_stream.lock().await;
-                                        if let Some(w) = guard.get_mut(w_idx) {
-                                            w.preview = preview;
-                                        }
-                                        let _ = ui_tx.send(AgentEvent::WorkersUpdated {
-                                            session_id: sid_stream.clone(),
-                                            workers: guard.clone(),
-                                        });
-                                    }
-                                }
-                            }
-                            AgentEvent::ToolUpsert { verb, target, .. }
-                            | AgentEvent::ToolActivity { verb, target, .. } => {
-                                let candidate: String = format!("{verb}: {target}")
-                                    .chars()
-                                    .take(90)
-                                    .collect();
-                                if let Some(preview) =
-                                    next_worker_preview_update(&mut last_sent_preview, candidate)
-                                {
-                                    last_push = Instant::now();
-                                    let mut guard = shared_stream.lock().await;
-                                    if let Some(w) = guard.get_mut(w_idx) {
-                                        w.preview = preview;
-                                    }
-                                    let _ = ui_tx.send(AgentEvent::WorkersUpdated {
-                                        session_id: sid_stream.clone(),
-                                        workers: guard.clone(),
-                                    });
-                                }
-                            }
-                            AgentEvent::TokenUsage { usage, .. } => {
-                                let mut guard = shared_stream.lock().await;
-                                if let Some(w) = guard.get_mut(w_idx) {
-                                    w.tokens.add(usage);
-                                }
-                                let _ = ui_tx.send(AgentEvent::TokenUsage {
-                                    session_id: sid_stream.clone(),
-                                    node_id: String::new(),
-                                    usage,
-                                });
-                            }
-                            AgentEvent::StageError { message, .. } => {
-                                err_msg = Some(message);
-                            }
-                            AgentEvent::ApprovalNeeded { request, .. } => {
-                                let _ = ui_tx.send(AgentEvent::ApprovalNeeded {
-                                    session_id: sid_stream.clone(),
-                                    request: with_default_origin(request, &origin_label),
-                                });
-                            }
-                            AgentEvent::StageTiming {
-                                node_id,
-                                label,
-                                timing,
-                                ..
-                            } => {
-                                let _ = ui_tx.send(AgentEvent::StageTiming {
-                                    session_id: sid_stream.clone(),
-                                    node_id,
-                                    label,
-                                    timing,
-                                });
-                            }
-                            _ => {}
-                        }
-                    }
-                    (out.text, err_msg)
-                });
-
-                let w_start = Instant::now();
-                let w_res = run_stage_via_cli(StageInvocation {
-                    session_id: &sid,
-                    node: &w_node,
-                    downstream_nodes: &[],
-                    prompt: &worker_prompt,
-                    images: &[],
-                    working_dir: &run_dir,
-                    config: &cfg_c,
-                    memory: None,
-                    pool: Some(pool_c),
-                    worktree_already_provisioned: created_wt.is_some(),
-                    lead_delegates: false,
-                    lead_duties: None,
-                    recent_recap: None,
-                    tx: w_tx,
-                    approval_rx: Some(approval_c),
-                    rpc_cmd_rx: None,
-                    workers: None,
-                    pre_turn_gate: None,
-                    cancel_rx: cancel_c.clone(),
-                })
-                .await;
-
-                let (mut w_out, w_err) = stream_task.await.unwrap_or_default();
-                let elapsed = w_start.elapsed().as_millis() as u64;
-
-                let was_stopped_by_user = *cancel_c.borrow() || *global_cancel_c.borrow();
-                let mut failed = was_stopped_by_user;
-                if was_stopped_by_user {
-                    stopped_c
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .insert(w_node.id.clone());
-                    w_out = if w_out.trim().is_empty() {
-                        "Stopped by user.".to_string()
-                    } else {
-                        format!("{}\n\n[Stopped by user]", w_out.trim())
-                    };
-                } else if let Err(e) = w_res {
-                    failed = true;
-                    w_out = format!("Error: {e}\n{w_out}").trim().to_string();
-                } else if let Some(em) = w_err {
-                    failed = true;
-                    w_out = format!("Error: {em}\n{w_out}").trim().to_string();
-                }
-
-                let mut kept_wt: Option<String> = None;
-                let mut wt_changed: Vec<String> = Vec::new();
-                if let Some(wt) = created_wt {
-                    let wt_diff_dir = wt.clone();
-                    let wt_porc_dir = wt.clone();
-                    let wt_unm_dir = wt.clone();
-                    let repo_for_check = repo_dir.clone();
-                    let (diff_res, porc_res, unm_res) = tokio::join!(
-                        tokio::task::spawn_blocking(move || git::working_tree_diff(&wt_diff_dir)),
-                        tokio::task::spawn_blocking(move || {
-                            git::list_porcelain_changes_in_root(&wt_porc_dir)
-                        }),
-                        tokio::task::spawn_blocking(move || {
-                            // `None` = could not determine (treated as "keep the worktree").
-                            git::worktree_unmerged_work(&repo_for_check, &wt_unm_dir).ok()
-                        }),
-                    );
-                    let (wt_diff, wt_files) = diff_res.unwrap_or_default();
-                    let porcelain_files = porc_res.unwrap_or_default();
-                    let unmerged = unm_res.unwrap_or(None);
-                    let unknown = unmerged.is_none();
-                    let unmerged_list = unmerged.unwrap_or_default();
-                    if !wt_files.is_empty()
-                        || !porcelain_files.is_empty()
-                        || !unmerged_list.is_empty()
-                        || unknown
-                    {
-                        wt_changed = if !porcelain_files.is_empty() {
-                            porcelain_files
-                        } else if !wt_files.is_empty() {
-                            wt_files.iter().map(|f| f.path.clone()).collect()
-                        } else {
-                            unmerged_list.clone()
-                        };
-                        if unknown && wt_changed.is_empty() {
-                            wt_changed.push("(could not inspect worktree)".to_string());
-                        }
-                        for extra in &unmerged_list {
-                            if extra.starts_with('(') && !wt_changed.contains(extra) {
-                                wt_changed.push(extra.clone());
-                            }
-                        }
-                        kept_wt = Some(wt.to_string_lossy().to_string());
-                        if wt_diff.trim().is_empty() {
-                            w_out.push_str(&format!(
-                                "\n\nWorktree with edits: {}\nChanged files: {}",
-                                wt.display(),
-                                wt_changed.join(", "),
-                            ));
-                            wt_diffs_c.lock().await.push(format!(
-                                "# Worktree edits by {} ({})\nChanged files: {}",
-                                w_node.role,
-                                wt.display(),
-                                wt_changed.join(", "),
-                            ));
-                        } else {
-                            let snippet: String = wt_diff.chars().take(6000).collect();
-                            w_out.push_str(&format!(
-                                "\n\nWorktree with edits: {}\nChanged files: {}\n```diff\n{}\n```{}",
-                                wt.display(),
-                                wt_changed.join(", "),
-                                snippet,
-                                diff_cut_note(wt_diff.chars().count(), 6000)
-                            ));
-                            wt_diffs_c.lock().await.push(format!(
-                                "# Worktree diff by {} ({})\n{}",
-                                w_node.role,
-                                wt.display(),
-                                wt_diff.chars().take(12_000).collect::<String>()
-                            ));
-                        }
-                    } else if cfg_c.orchestration.auto_prune_worktrees {
-                        let repo_c = repo_dir.clone();
-                        let wt_c = wt.clone();
-                        let _ = tokio::task::spawn_blocking(move || {
-                            git::prune_worker_worktree(&repo_c, &wt_c);
-                        })
-                        .await;
-                    }
-                }
-
-                let mut guard = shared_c.lock().await;
-                if let Some(w) = guard.get_mut(w_idx) {
-                    w.status = if failed {
-                        WorkerRunStatus::Failed
-                    } else {
-                        WorkerRunStatus::Done
-                    };
-                    w.duration_ms = elapsed;
-                    w.worktree_path = kept_wt;
-                    w.changed_files = wt_changed;
-                    w.full_output = w_out.trim().to_string();
-                    w.preview = w
-                        .full_output
-                        .lines()
-                        .find(|l| !l.trim().is_empty())
-                        .unwrap_or(if failed { "Failed" } else { "Done" })
-                        .chars()
-                        .take(90)
-                        .collect();
-                }
-                let _ = tx_c.send(AgentEvent::WorkersUpdated {
-                    session_id: sid.clone(),
-                    workers: guard.clone(),
-                });
-            }));
-        }
+        let tasks: Vec<Assigned> = team
+            .into_iter()
+            .map(|(node, stage_id, task)| {
+                let (cancel_tx, cancel) = watch::channel(*cancel_rx.borrow());
+                worker_cancel_senders.insert(node.id.clone(), cancel_tx);
+                Assigned { node, stage_id, task, cancel }
+            })
+            .collect();
+        let crew = Arc::new(Crew {
+            session_id: session_id.clone(),
+            wave: None,
+            repo_dir: effective_dir.clone(),
+            is_git,
+            config: config.clone(),
+            pool: pool.clone(),
+            tx: tx.clone(),
+            approvals: approval_rx.clone(),
+            note: if research { research_worker_note(&research_options) } else { String::new() },
+            cancel_all: cancel_rx.clone(),
+            by_lead: Default::default(),
+            slots: workers.as_ref().map_or_else(|| Arc::new(Slots::default()), |reg| reg.slots(&session_id)),
+            snaps: Mutex::new(rows),
+            run: real_stage(),
+        });
 
         // Live worker-control watcher: forwards global cancel AND mid-wave Steer cancel to all workers,
         // and lets the user stop individual running/queued subagents without aborting the entire session!
@@ -2994,9 +2220,8 @@ pub async fn run_chain(
             (steers, followups)
         });
 
-        for h in handles {
-            let _ = h.await;
-        }
+        let done = run_tasks(crew, tasks, plan, None).await;
+        collected_worktree_diffs.lock().await.extend(done.diffs);
         let _ = batch_done_tx.send(());
         let (batch_steers, batch_followups) = batch_watcher.await.unwrap_or_default();
         pending_steers.extend(batch_steers);
@@ -3013,7 +2238,7 @@ pub async fn run_chain(
         }
 
         // Feed all worker outputs back to the Lead for synthesis
-        let snaps = shared_workers.lock().await.clone();
+        let snaps = done.snaps;
         if let Some((mut check, _)) = checking {
             check.running = false;
             match snaps.first() {
@@ -3030,10 +2255,7 @@ pub async fn run_chain(
             break 'session_loop;
         }
         // Decide the unlock first so the header never says "disabled" while the takeover note says "enabled".
-        let newly_unlocked = !lead_takeover_unlocked && {
-            let stopped = stopped_ids.lock().unwrap_or_else(|e| e.into_inner());
-            any_worker_failed(&snaps, &stopped)
-        };
+        let newly_unlocked = !lead_takeover_unlocked && any_worker_failed(&snaps, &done.stopped);
         if newly_unlocked {
             lead_takeover_unlocked = true;
         }
@@ -3045,23 +2267,7 @@ pub async fn run_chain(
         } else {
             synthesis_report_header(enforcing && !lead_takeover_unlocked, &lead_duties, false)
         };
-        for w in &snaps {
-            report.push_str(&format!(
-                "### Worker #{} · {} ({} {}, {}, {:.1}s)\nTask: {}\nResult:\n{}\n\n",
-                w.index + 1,
-                w.role,
-                w.model_name,
-                w.effort_label,
-                w.status.label(),
-                w.duration_ms as f64 / 1000.0,
-                w.task,
-                if w.full_output.is_empty() {
-                    "(no output)"
-                } else {
-                    &w.full_output
-                }
-            ));
-        }
+        snaps.iter().for_each(|w| report.push_str(&result_section(w)));
         if newly_unlocked && enforcing {
             report.push_str(LEAD_TAKEOVER_NOTE);
         }
@@ -3509,13 +2715,13 @@ enum ReviewEventRoute {
 }
 
 /// "Worker 2 · Coder": who an approval card belongs to when it is not the Lead (`idx` is 0-based).
-fn stage_origin_label(kind: &str, idx: usize, role: &str) -> String {
+pub(super) fn stage_origin_label(kind: &str, idx: usize, role: &str) -> String {
     format!("{kind} {} \u{b7} {}", idx + 1, role)
 }
 
 /// Fills in `origin` of a request that does not name its requester yet (a Pi Lead forwarding a
 /// worker's request already sets it, and must keep it).
-fn with_default_origin(
+pub(super) fn with_default_origin(
     mut request: crate::model::ApprovalRequest,
     origin: &str,
 ) -> crate::model::ApprovalRequest {
@@ -3566,14 +2772,14 @@ async fn finish_origin_relay(handle: tokio::task::JoinHandle<()>) {
 /// What one agent said in a turn. Text before and after a tool call arrives as separate messages:
 /// without a break between them, a heading that opens the second is no heading any more.
 #[derive(Default, Debug)]
-struct Spoken {
-    text: String,
+pub(super) struct Spoken {
+    pub(super) text: String,
     paused: bool,
     tools: std::collections::HashSet<String>,
 }
 
 impl Spoken {
-    fn observe(&mut self, ev: &AgentEvent) {
+    pub(super) fn observe(&mut self, ev: &AgentEvent) {
         match ev {
             AgentEvent::TextDelta { delta, .. } => {
                 if !delta.trim().is_empty() && std::mem::take(&mut self.paused) && !self.text.trim().is_empty() {
@@ -3669,6 +2875,7 @@ fn classify_review_event(ev: &AgentEvent) -> ReviewEventRoute {
         | AgentEvent::BackgroundReviewFinished { .. }
         | AgentEvent::BackgroundWaveStarted { .. }
         | AgentEvent::BackgroundWaveUpdated { .. }
+        | AgentEvent::BackgroundWaveReport { .. }
         | AgentEvent::BackgroundWaveFinished { .. } => Drop,
     }
 }
@@ -4279,6 +3486,8 @@ mod tests {
             changed_files: Vec::new(),
             expanded: false,
             activity: Default::default(),
+            task_id: None,
+            waits_for: None,
         }
     }
 
@@ -4752,7 +3961,7 @@ mod tests {
         let project = ResearchOptions { scope: ResearchScope::Project, sites: vec!["a.b".into()], ..Default::default() };
         assert!(!research_worker_note(&project).contains("web search and") && !research_worker_note(&project).contains("a.b"));
         // The example block is one the parser accepts, addressed to a role that exists.
-        let example = parse_mu_delegate_block(&prefix[..prefix.find("Skip the fan-out").unwrap()]);
+        let example = parse_mu_delegate_block(&prefix[..prefix.find("Skip the fan-out").unwrap()]).unwrap();
         assert_eq!(example[0].role.as_deref(), Some("Researcher"));
         assert!(!research_duties(&team).contains("Code edits"));
 
@@ -5095,6 +4304,25 @@ Give concise, concrete findings with file:line references. Only report real bugs
                 },
                 Drop,
             ),
+            (
+                AgentEvent::BackgroundWaveReport {
+                    session_id: s(),
+                    wave_id: 1,
+                    synthesis: crate::backend::workers::WaveSynthesisPayload {
+                        wave_id: 1,
+                        original_prompt: s(),
+                        report: s(),
+                        collected_worktree_diffs: vec![],
+                        pre_turn_diff_fp: None,
+                        reviewed_stage_ids: vec![],
+                        delegation_rounds_used: 1,
+                        any_worker_failed: false,
+                        enforcing: false,
+                        early: true,
+                    },
+                },
+                Drop,
+            ),
         ];
         for (ev, want) in &cases {
             assert_eq!(classify_review_event(ev), *want, "{ev:?}");
@@ -5206,7 +4434,7 @@ Give concise, concrete findings with file:line references. Only report real bugs
   {"role": "Subagent", "task": "Check tests in src/git.rs"}
 ]
 ```"#;
-        let tasks = parse_mu_delegate_block(sample);
+        let tasks = parse_mu_delegate_block(sample).unwrap();
         assert_eq!(tasks.len(), 2);
         assert_eq!(tasks[0].role.as_deref(), Some("Subagent"));
         assert_eq!(tasks[0].task, "Inspect src/main.rs");
@@ -5379,7 +4607,7 @@ async fn await_checkpoint_finalize(
 
 /// Returns `Some(candidate)` only when the worker preview actually changed to a non-empty value,
 /// avoiding redundant mutex locks and full-wave `ActiveWorkerSnapshot` clones on repeated events.
-fn next_worker_preview_update(last_sent: &mut String, candidate: String) -> Option<String> {
+pub(super) fn next_worker_preview_update(last_sent: &mut String, candidate: String) -> Option<String> {
     if candidate.is_empty() || candidate == *last_sent {
         return None;
     }

@@ -10,6 +10,9 @@ use crate::git;
 /// Younger folders may belong to something that is still running, here or in another mu.
 const LEAVE_ALONE: Duration = Duration::from_secs(24 * 3600);
 
+/// Build files on their way out. One that is still there after a crash goes with the leftovers.
+const OLD_BUILD: &str = "mu-old-build-";
+
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Pile {
     pub folders: Vec<PathBuf>,
@@ -78,7 +81,29 @@ fn is_worker_folder(p: &Path) -> bool {
 }
 
 fn is_leftover(p: &Path) -> bool {
-    is_worker_folder(p) || named(p, "mu-browser-prof-")
+    is_worker_folder(p) || named(p, "mu-browser-prof-") || named(p, OLD_BUILD)
+}
+
+/// Deletes what builds left in a finished worker's folder (Rust's `target`, `.next`): gigabytes
+/// that can be made again. Only folders git ignores that a build tool marked as its own; code and
+/// unsaved edits stay. Returns whether anything went. Blocking, but the deleting itself runs on.
+pub fn clear_build_files(folder: &Path) -> bool {
+    let Some(temp) = folder.parent().filter(|_| is_worker_folder(folder)) else { return false };
+    let away: Vec<PathBuf> = git::ignored_folders(folder)
+        .into_iter()
+        .map(|rel| folder.join(rel))
+        .filter(|dir| std::fs::symlink_metadata(dir).is_ok_and(|m| m.is_dir()))
+        .filter(|dir| dir.join("CACHEDIR.TAG").is_file() || dir.file_name().is_some_and(|n| n == ".next"))
+        .filter_map(|dir| {
+            // Moved first, so nobody builds on a half-deleted folder. Windows refuses while a
+            // program still uses it, and then it stays.
+            let to = temp.join(format!("{OLD_BUILD}{}", uuid::Uuid::new_v4()));
+            std::fs::rename(&dir, &to).ok().map(|()| to)
+        })
+        .collect();
+    let any = !away.is_empty();
+    std::thread::spawn(move || away.iter().for_each(|dir| drop(std::fs::remove_dir_all(dir))));
+    any
 }
 
 /// Whether everything in a worker folder is also in its project. Anything unclear counts as unsaved.
@@ -191,5 +216,39 @@ mod tests {
     fn sizes_read_well() {
         assert_eq!(size_label(1_234_000_000), "1.2 GB");
         assert_eq!(size_label(340_000_000), "340 MB");
+    }
+
+    #[test]
+    fn a_finished_workers_build_files_go_and_its_work_stays() {
+        let temp = std::env::temp_dir().join(format!("mu-build-{}", uuid::Uuid::new_v4()));
+        let wt = temp.join("mu-wt-Worker-1");
+        std::fs::create_dir_all(wt.join("app/target/debug")).unwrap();
+        let git = |args: &[&str]| assert!(std::process::Command::new("git").args(args).current_dir(&wt).output().unwrap().status.success());
+        git(&["init", "-q"]);
+        for (file, text) in [
+            (".gitignore", "target/\nnode_modules/\n.env\n"),
+            (".env", "KEY=1"),
+            ("app/main.rs", "unsaved"),
+            ("app/target/CACHEDIR.TAG", "Signature"),
+            ("app/target/debug/big.o", "x"),
+            ("target/notes.txt", "ignored, but no build tool's folder"),
+            ("node_modules/a.js", "x"),
+        ] {
+            std::fs::create_dir_all(wt.join(file).parent().unwrap()).unwrap();
+            std::fs::write(wt.join(file), text).unwrap();
+        }
+        assert!(clear_build_files(&wt));
+        assert!(!wt.join("app/target").exists());
+        for kept in [".env", "app/main.rs", "target/notes.txt", "node_modules/a.js"] {
+            assert!(wt.join(kept).is_file(), "{kept}");
+        }
+        assert!(!clear_build_files(&wt), "nothing left to clear");
+        // Only ever in a worker's own folder.
+        let other = temp.join("project");
+        std::fs::rename(&wt, &other).unwrap();
+        std::fs::create_dir_all(other.join("app/target")).unwrap();
+        std::fs::write(other.join("app/target/CACHEDIR.TAG"), "Signature").unwrap();
+        assert!(!clear_build_files(&other) && other.join("app/target").exists());
+        let _ = std::fs::remove_dir_all(&temp);
     }
 }

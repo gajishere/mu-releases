@@ -932,7 +932,8 @@ impl ActivityLog {
         };
         let total = self.total_ms();
         let mut sum: u32 = 0;
-        for seg in &track.segs {
+        // Waiting for a turn, or for another task, is not running time.
+        for seg in track.segs.iter().filter(|s| s.kind != SegKind::Queued) {
             let start = self.rel_ms(seg.start);
             let end = seg.end.map(|e| self.rel_ms(e)).unwrap_or(total);
             if ms > start {

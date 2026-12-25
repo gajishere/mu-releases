@@ -1081,6 +1081,71 @@ pub fn prune_worker_worktree(repo_dir: &Path, wt_path: &Path) {
     let _ = std::fs::remove_dir_all(wt_path);
 }
 
+/// The commit a work tree is on.
+pub fn head_commit(dir: &Path) -> Option<String> {
+    head_sha(dir)
+}
+
+/// Everything in a worker's folder as one commit, saved or not, without touching the folder.
+pub fn worker_state(wt: &Path) -> Result<String> {
+    let clean = git_line(wt, &["status", "--porcelain", "--untracked-files=all"])?.is_empty();
+    match head_sha(wt) {
+        Some(head) if clean => Ok(head),
+        _ => snapshot_worktree(wt),
+    }
+}
+
+/// Brings the work of earlier tasks (name, commit) into a fresh worker folder. A conflict is an
+/// error that names the task and the files, and nothing of that merge stays.
+pub fn merge_into_worktree(wt: &Path, work: &[(String, String)]) -> Result<()> {
+    for (task, commit) in work {
+        let out = git_cmd()
+            .args(["-c", "commit.gpgsign=false", "merge", "--ff", "--no-edit", "--no-verify", commit])
+            .env("GIT_AUTHOR_NAME", SNAPSHOT_AUTHOR)
+            .env("GIT_AUTHOR_EMAIL", "mu@localhost")
+            .env("GIT_COMMITTER_NAME", SNAPSHOT_AUTHOR)
+            .env("GIT_COMMITTER_EMAIL", "mu@localhost")
+            .current_dir(wt)
+            .output()
+            .context("Failed to run git merge")?;
+        if out.status.success() {
+            continue;
+        }
+        let files = git_line(wt, &["diff", "--name-only", "--diff-filter=U"]).unwrap_or_default();
+        let _ = git_checked(wt, &["merge", "--abort"]);
+        if files.is_empty() {
+            anyhow::bail!("the changes of `{task}` could not be merged: {}", String::from_utf8_lossy(&out.stderr).trim());
+        }
+        let files: Vec<String> = files.lines().map(str::to_string).collect();
+        anyhow::bail!("the changes of `{task}` conflict with the project or another task's changes in: {}", cap_list(&files));
+    }
+    Ok(())
+}
+
+/// What a worker changed since `base`, commits and unsaved edits together: the diff and the files.
+pub fn worker_changes_since(wt: &Path, base: &str) -> Result<(String, Vec<String>)> {
+    let now = worker_state(wt)?;
+    let diff = git_checked(wt, &["diff", "--no-color", "--no-ext-diff", base, &now])?;
+    let files = git_checked(wt, &["diff", "--name-only", "--no-renames", "-z", base, &now])?;
+    Ok((
+        String::from_utf8_lossy(&diff.stdout).to_string(),
+        String::from_utf8_lossy(&files.stdout).split('\0').filter(|f| !f.is_empty()).map(str::to_string).collect(),
+    ))
+}
+
+/// Folders git ignores as a whole, relative to `wt` (`target`, `node_modules`).
+pub fn ignored_folders(wt: &Path) -> Vec<String> {
+    let Ok(out) = git_checked(wt, &["ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z"]) else {
+        return Vec::new();
+    };
+    String::from_utf8_lossy(&out.stdout)
+        .split('\0')
+        .filter_map(|f| f.strip_suffix('/'))
+        .filter(|f| validate_rel_path(f).is_ok())
+        .map(str::to_string)
+        .collect()
+}
+
 /// True when a work tree has no changes, no new files and no commits outside every branch.
 pub fn nothing_unsaved(dir: &Path) -> bool {
     git_line(dir, &["status", "--porcelain", "--untracked-files=all"]).is_ok_and(|s| s.is_empty())

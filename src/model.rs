@@ -2004,6 +2004,22 @@ pub struct ActiveWorkerSnapshot {
     pub expanded: bool,
     #[serde(default)]
     pub activity: WorkerActivity,
+    /// The name the lead gave the task.
+    #[serde(default)]
+    pub task_id: Option<String>,
+    /// The tasks it waits for before it can start.
+    #[serde(default)]
+    pub waits_for: Option<String>,
+}
+
+impl ActiveWorkerSnapshot {
+    /// "running", "Waiting for build".
+    pub fn status_text(&self) -> String {
+        match &self.waits_for {
+            Some(w) if self.status == WorkerRunStatus::Queued => format!("Waiting for {w}"),
+            _ => self.status.label().to_string(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -3061,6 +3077,8 @@ mod tests {
 
     fn sample_snapshot() -> ActiveWorkerSnapshot {
         ActiveWorkerSnapshot {
+            task_id: None,
+            waits_for: None,
             id: "w".into(),
             index: 0,
             role: "Coder".into(),
@@ -3361,6 +3379,8 @@ mod tests {
         assert_eq!(r.next_step(), ResearchStep::Run(vec![angle("b")]));
         assert_eq!(r.phase, Running);
         let mut w = ActiveWorkerSnapshot {
+            task_id: None,
+            waits_for: None,
             id: "n-sub-0-1".into(), index: 0, role: "Researcher".into(), model_name: "M".into(),
             provider: Provider::Google, effort_label: String::new(), sandbox: String::new(),
             task: "task b".into(), status: WorkerRunStatus::Running, preview: String::new(),

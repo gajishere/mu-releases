@@ -4,7 +4,7 @@ use gpui_kit::{
     px, rgb, rgba,
 };
 
-use crate::config::{AppearanceSettings, CornerStyle, SurfaceTheme};
+use crate::config::{AppearanceSettings, CornerStyle, Surface, SurfaceTheme};
 use crate::model::{AgentRoleKind, Provider};
 
 pub const ACCENT_PRESETS: [(&str, &str); 7] = [
@@ -77,14 +77,21 @@ impl OledPalette {
     pub fn from_appearance(app: &AppearanceSettings) -> Self {
         let mut raw_accent = parse_hex_rgb(&app.accent_hex).unwrap_or(0xf75275);
         // On Paper Light, flip bone-white Monochrome swatch to crisp charcoal ink so it stays legible
-        if app.theme.is_light() && raw_accent == 0xf3f2ee {
+        let light = app.surface().is_light();
+        if light && raw_accent == 0xf3f2ee {
             raw_accent = 0x18181b;
         }
         let signal = rgb(raw_accent);
         let signal_fg = best_contrast_ink(signal);
-        let signal_soft = rgba((raw_accent << 8) | if app.theme.is_light() { 0x1c } else { 0x24 });
+        let signal_soft = rgba((raw_accent << 8) | if light { 0x1c } else { 0x24 });
 
-        let mut palette = match app.theme {
+        // A color of the user's own takes its text colors from the ready-made theme nearest to it.
+        let theme = match app.surface() {
+            Surface::Theme(t) => t,
+            Surface::Custom(_) if light => SurfaceTheme::PaperLight,
+            Surface::Custom(_) => SurfaceTheme::ObsidianCharcoal,
+        };
+        let mut palette = match theme {
             SurfaceTheme::AmoledPureBlack => Self {
                 bg_0: rgb(0x000000),
                 bg_1: rgb(0x070709),
@@ -222,9 +229,91 @@ impl OledPalette {
                 is_light: true,
             },
         };
+        if let Surface::Custom(color) = app.surface() {
+            palette = palette.on(color, raw_accent);
+        }
         palette.signal_soft_fg = compute_accent_label_ink(&palette);
         palette.panel_bg = resolve_panel_bg(app.panel_bg_hex.as_deref(), &palette);
         palette
+    }
+
+    /// This palette moved onto a background of any color. Panels and lines are steps of that color,
+    /// and every text color is shifted until it can be read on all of them.
+    fn on(self, color: u32, accent: u32) -> Self {
+        thread_local! {
+            // Asked for many times per frame.
+            static LAST: std::cell::Cell<Option<((u32, u32), OledPalette)>> = const { std::cell::Cell::new(None) };
+        }
+        if let Some((key, p)) = LAST.get()
+            && key == (color, accent)
+        {
+            return p;
+        }
+        let p = self.moved_onto(rgb(color));
+        LAST.set(Some(((color, accent), p)));
+        p
+    }
+
+    fn moved_onto(mut self, bg: Rgba) -> Self {
+        let (far, near) = if self.is_light { (rgb(0x000000), rgb(0xffffff)) } else { (rgb(0xffffff), rgb(0x000000)) };
+        // Lightness steps of Paper and of the dark themes.
+        let [s1, s2, s3, hover, line, strong] =
+            if self.is_light { [0.027, 0.056, 0.093, 0.07, 0.10, 0.176] } else { [0.037, 0.07, 0.11, 0.135, 0.12, 0.195] };
+        let start = if self.is_light { oklab(bg)[0] } else { oklab(bg)[0].max(0.095) };
+        let toward = if self.is_light { -1. } else { 1. };
+        // Panels step toward the text color, as in the ready-made themes. A medium color has no
+        // contrast to spare for that, so there they step away from it.
+        let way = if wcag_contrast(far, at_lightness(bg, start + toward * 0.135)) >= 7. { toward } else { -toward };
+        let step = |by: f32| at_lightness(bg, start + way * by);
+        (self.bg_0, self.bg_1, self.bg_2, self.bg_3) = (bg, step(s1), step(s2), step(s3));
+        (self.panel_bg, self.hover, self.line, self.line_strong) = (bg, step(hover), step(line), step(strong));
+        let plain = [self.bg_0, self.bg_1, self.bg_2, self.bg_3, self.hover];
+
+        // The accent is text too: links in tables, the chosen tab.
+        self.signal = readable(self.signal, far, &plain[..4], 4.5);
+        self.signal_fg = best_contrast_ink(self.signal);
+        self.role_review = self.signal;
+        // A tint that would eat the contrast of the text on it goes the other way instead.
+        let tint = |c: Rgba| {
+            let fits = plain.iter().all(|&b| wcag_contrast(far, blend_over(c, b)) >= 4.6);
+            if fits { c } else { Rgba { a: c.a, ..near } }
+        };
+        self.signal_soft = tint(Rgba { a: self.signal_soft.a, ..self.signal });
+        (self.warn_bg, self.diff_add_bg, self.diff_del_bg) = (tint(self.warn_bg), tint(self.diff_add_bg), tint(self.diff_del_bg));
+        let on = |tints: &[Rgba]| -> Vec<Rgba> {
+            plain.iter().copied().chain(tints.iter().flat_map(|&t| plain.map(|b| blend_over(t, b)))).collect()
+        };
+
+        let [_, a, b] = oklab(bg);
+        let grey = (0.012 / a.hypot(b).max(0.0001)).min(0.25);
+        let soft = from_oklab([if self.is_light { 0.2 } else { 0.965 }, a * grey, b * grey]);
+        self.ink_1 = readable(soft, far, &on(&[self.signal_soft]), 7.);
+        let top = wcag_contrast(self.ink_1, bg);
+        // As far toward the background as this share of the full contrast allows.
+        let ink = |share: f32| {
+            (0..=60)
+                .rev()
+                .map(|t| mix(self.ink_1, bg, t as f32 / 80.))
+                .find(|&c| wcag_contrast(c, bg) >= top * share && plain.iter().all(|&b| wcag_contrast(c, b) >= 4.6))
+                .unwrap_or(self.ink_1)
+        };
+        (self.ink_2, self.ink_3) = (ink(0.55), ink(0.33));
+        (self.role_lead, self.role_worker) = (self.ink_1, ink(0.65));
+        self.warn_fg = readable(self.warn_fg, far, &on(&[self.warn_bg]), 4.6);
+        let changed = on(&[self.diff_add_bg, self.diff_del_bg]);
+        for c in [
+            &mut self.diff_add_fg,
+            &mut self.diff_del_fg,
+            &mut self.syn_keyword,
+            &mut self.syn_type,
+            &mut self.syn_string,
+            &mut self.syn_number,
+            &mut self.syn_comment,
+            &mut self.syn_macro,
+        ] {
+            *c = readable(*c, far, &changed, 4.6);
+        }
+        self
     }
 
     pub fn role_color(&self, kind: AgentRoleKind) -> Rgba {
@@ -236,7 +325,7 @@ impl OledPalette {
     }
 
     pub fn provider_color(&self, provider: Provider) -> Rgba {
-        if self.is_light {
+        let color = if self.is_light {
             match provider {
                 Provider::Anthropic => rgb(0xc25d3b),
                 Provider::Google => rgb(0x2563eb),
@@ -250,7 +339,8 @@ impl OledPalette {
                 Provider::OpenAI => rgb(0xd4d4d8),
                 Provider::XAi => rgb(0xa1a1aa),
             }
-        }
+        };
+        readable(color, rgb(if self.is_light { 0x000000 } else { 0xffffff }), &[self.bg_0, self.bg_2], 3.)
     }
 
     /// Primary ink for the Mu vector logo mark (`icons/mu-body.svg`), guaranteeing
@@ -288,7 +378,7 @@ pub fn corner_px(base: f32) -> f32 {
 pub fn apply_gpui_theme(appearance: &AppearanceSettings, cx: &mut App) {
     let corners = appearance.corner_style.radius_px() / CornerStyle::Balanced.radius_px();
     CORNERS.store(corners.to_bits(), std::sync::atomic::Ordering::Relaxed);
-    let mode = if appearance.theme.is_light() {
+    let mode = if appearance.surface().is_light() {
         ThemeMode::Light
     } else {
         ThemeMode::Dark
@@ -330,11 +420,17 @@ pub fn apply_gpui_theme(appearance: &AppearanceSettings, cx: &mut App) {
     } else {
         rgb(0x23232a)
     });
+    if matches!(appearance.surface(), Surface::Custom(_)) {
+        theme.colors.scrollbar_thumb = Hsla::from(p.line_strong);
+    }
     theme.colors.scrollbar_thumb_hover = Hsla::from(if p.is_light {
         rgb(0xa8a39a)
     } else {
         rgb(0x353542)
     });
+    if matches!(appearance.surface(), Surface::Custom(_)) {
+        theme.colors.scrollbar_thumb_hover = Hsla::from(mix(p.line_strong, p.ink_3, 0.4));
+    }
     Theme::sync_base(cx);
 }
 
@@ -365,6 +461,74 @@ pub fn wcag_contrast(fg: Rgba, bg: Rgba) -> f32 {
     let l2 = relative_luminance(bg);
     let (hi, lo) = if l1 >= l2 { (l1, l2) } else { (l2, l1) };
     (hi + 0.05) / (lo + 0.05)
+}
+
+/// Whether white text reads better on `bg` than black.
+pub fn wants_light_text(bg: Rgba) -> bool {
+    wcag_contrast(rgb(0xffffff), bg) > wcag_contrast(rgb(0x000000), bg)
+}
+
+fn mix(a: Rgba, b: Rgba, t: f32) -> Rgba {
+    blend_over(Rgba { a: t, ..b }, a)
+}
+
+/// `c`, made darker or lighter toward `far` (black or white), in its own hue, only as much as `need` asks for on all of `backs`.
+fn readable(c: Rgba, far: Rgba, backs: &[Rgba], need: f32) -> Rgba {
+    let fits = |c: &Rgba| backs.iter().all(|&b| wcag_contrast(*c, b) >= need);
+    if fits(&c) {
+        return c;
+    }
+    let (from, to) = (oklab(c)[0], oklab(far)[0]);
+    (1..40).map(|t| at_lightness(c, from + (to - from) * t as f32 / 40.)).find(fits).unwrap_or(far)
+}
+
+/// Lightness (0 to 1) and the two hue axes of OKLab, where equal steps look equal.
+fn oklab(c: Rgba) -> [f32; 3] {
+    let [r, g, b] = [c.r, c.g, c.b].map(srgb_to_linear);
+    let l = (0.412_221_47 * r + 0.536_332_54 * g + 0.051_445_995 * b).cbrt();
+    let m = (0.211_903_5 * r + 0.680_699_5 * g + 0.107_396_96 * b).cbrt();
+    let s = (0.088_302_46 * r + 0.281_718_84 * g + 0.629_978_7 * b).cbrt();
+    [
+        0.210_454_26 * l + 0.793_617_8 * m - 0.004_072_047 * s,
+        1.977_998_5 * l - 2.428_592_2 * m + 0.450_593_7 * s,
+        0.025_904_037 * l + 0.782_771_77 * m - 0.808_675_77 * s,
+    ]
+}
+
+/// The closest color a screen can show, with less color rather than another hue.
+fn from_oklab([l, a, b]: [f32; 3]) -> Rgba {
+    let l = l.clamp(0., 1.);
+    let linear = |k: f32| {
+        let (a, b) = (a * k, b * k);
+        let [x, y, z] = [
+            l + 0.396_337_78 * a + 0.215_803_76 * b,
+            l - 0.105_561_346 * a - 0.063_854_17 * b,
+            l - 0.089_484_18 * a - 1.291_485_5 * b,
+        ]
+        .map(|v| v * v * v);
+        [
+            4.076_741_7 * x - 3.307_711_6 * y + 0.230_969_94 * z,
+            -1.268_438 * x + 2.609_757_4 * y - 0.341_319_38 * z,
+            -0.004_196_086_3 * x - 0.703_418_6 * y + 1.707_614_7 * z,
+        ]
+    };
+    let k = (0..=20).map(|t| 1. - t as f32 / 20.).find(|&k| linear(k).iter().all(|v| (-0.0005..=1.0005).contains(v))).unwrap_or(0.);
+    let [r, g, b] = linear(k).map(|v| {
+        let v = v.clamp(0., 1.);
+        let s = if v <= 0.003_130_8 { v * 12.92 } else { 1.055 * v.powf(1. / 2.4) - 0.055 };
+        (s * 255.).round() / 255.
+    });
+    Rgba { r, g, b, a: 1. }
+}
+
+/// How strong a shadow may be here: black on a colored background soon looks like dirt.
+pub fn shadow_strength(p: &OledPalette) -> f32 {
+    if p.is_light { 1. } else { (1. - 2.5 * (oklab(p.bg_0)[0] - 0.2).max(0.)).max(0.3) }
+}
+
+fn at_lightness(c: Rgba, l: f32) -> Rgba {
+    let [_, a, b] = oklab(c);
+    from_oklab([l, a, b])
 }
 
 pub const WCAG_AA_NORMAL_TEXT: f32 = 4.5;
@@ -551,6 +715,76 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn everything_is_readable_on_any_background_color() {
+        let steps = [0u32, 36, 73, 109, 119, 146, 182, 219, 255];
+        let mut colors: Vec<u32> = Vec::new();
+        for r in steps {
+            for g in steps {
+                colors.extend(steps.map(|b| r << 16 | g << 8 | b));
+            }
+        }
+        for color in colors {
+            for accent in ["#F75275", "#3B82F6", "#F3F2EE", "#000000"] {
+                let mut app = AppearanceSettings { accent_hex: accent.into(), ..AppearanceSettings::default() };
+                app.set_surface(Surface::Custom(color));
+                let p = OledPalette::from_appearance(&app);
+                let what = |name: &str| format!("{name} on #{color:06X} with {accent}");
+                assert_eq!((p.bg_0, p.panel_bg, p.is_light), (rgb(color), rgb(color), app.surface().is_light()));
+                let plain = [p.bg_0, p.bg_1, p.bg_2, p.bg_3, p.hover];
+                for (name, ink) in [
+                    ("ink_1", p.ink_1),
+                    ("ink_2", p.ink_2),
+                    ("ink_3", p.ink_3),
+                    ("role_lead", p.role_lead),
+                    ("role_worker", p.role_worker),
+                    ("signal_soft_fg", p.signal_soft_fg),
+                    ("warn_fg", p.warn_fg),
+                    ("diff_add_fg", p.diff_add_fg),
+                    ("diff_del_fg", p.diff_del_fg),
+                    ("syn_keyword", p.syn_keyword),
+                    ("syn_type", p.syn_type),
+                    ("syn_string", p.syn_string),
+                    ("syn_number", p.syn_number),
+                    ("syn_comment", p.syn_comment),
+                    ("syn_macro", p.syn_macro),
+                ] {
+                    let on = &plain[..if name == "signal_soft_fg" { 3 } else { 5 }];
+                    assert!(on.iter().all(|&b| wcag_contrast(ink, b) >= 4.5), "{}", what(name));
+                }
+                for (name, ink, tint) in [
+                    ("accent label", p.signal_soft_fg, p.signal_soft),
+                    ("warning", p.warn_fg, p.warn_bg),
+                    ("added", p.diff_add_fg, p.diff_add_bg),
+                    ("removed", p.diff_del_fg, p.diff_del_bg),
+                ] {
+                    assert!([p.bg_0, p.bg_1, p.bg_2].iter().all(|&b| wcag_contrast(ink, blend_over(tint, b)) >= 4.5), "{}", what(name));
+                }
+                assert!(wcag_contrast(p.signal_fg, p.signal) >= 4.5, "{}", what("button text"));
+                assert!(plain[..4].iter().all(|&b| wcag_contrast(p.signal, b) >= 4.5) && wcag_contrast(p.logo_eye_color(), p.bg_0) >= 3.0, "{}", what("accent"));
+                for provider in [Provider::Anthropic, Provider::Google, Provider::OpenAI, Provider::XAi] {
+                    assert!(wcag_contrast(p.provider_color(provider), p.bg_0) >= 3.0, "{}", what("provider"));
+                }
+                assert!(p.bg_1 != p.bg_0 && p.bg_2 != p.bg_1 && p.bg_3 != p.bg_2 && p.line != p.bg_0, "{}", what("steps"));
+            }
+        }
+    }
+
+    #[test]
+    fn a_ready_made_theme_stays_as_it_is_and_keeps_the_own_color_for_later() {
+        for theme in SurfaceTheme::all() {
+            let mut app = AppearanceSettings::default();
+            app.set_surface(Surface::Custom(0x336699));
+            app.set_surface(theme);
+            let plain = OledPalette::from_appearance(&AppearanceSettings { theme, ..AppearanceSettings::default() });
+            assert_eq!(format!("{:?}", OledPalette::from_appearance(&app)), format!("{plain:?}"));
+            assert_eq!((app.surface(), app.own_color()), (Surface::Theme(theme), Some(0x336699)));
+        }
+        // A color that can't be read falls back to the theme.
+        let app = AppearanceSettings { surface_hex: Some("#12".into()), custom_surface: true, ..AppearanceSettings::default() };
+        assert_eq!(app.surface(), SurfaceTheme::AmoledPureBlack);
     }
 
     #[test]

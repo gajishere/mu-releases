@@ -322,6 +322,8 @@ mod tests {
 
     fn worker_snap(id: &str, role: &str, status: WorkerRunStatus) -> ActiveWorkerSnapshot {
         ActiveWorkerSnapshot {
+            task_id: None,
+            waits_for: None,
             id: id.into(),
             index: 1,
             role: role.into(),
@@ -981,6 +983,6 @@ mod tests {
         let log = ctrl.log("s1").unwrap();
         assert_eq!(outcomes(&ctrl), [TrackOutcome::Done; 3]);
         assert_eq!(log.finished, Some((t(base, 5_000), RunEnd::Completed)));
-        assert_eq!(log.track_elapsed_ms_at(1, 5_000), 2_900);
+        assert_eq!(log.track_elapsed_ms_at(1, 5_000), 2_800);
     }
 }

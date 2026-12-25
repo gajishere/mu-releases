@@ -647,6 +647,7 @@ impl MuApp {
                 );
 
             let status_ink = status_color(s_tone, &p, selected_ink);
+            let begun = label != "Queued";
             let label = SharedString::from(label);
             let status_text = move || {
                 div()
@@ -664,7 +665,7 @@ impl MuApp {
                 _ => status_text().into_any_element(),
             };
 
-            let track_dur_el: AnyElement = if live && s_tone == StatusTone::Active {
+            let track_dur_el: AnyElement = if live && s_tone == StatusTone::Active && begun {
                 let snap_at = std::time::Instant::now();
                 live_text(
                     ElementId::Name(SharedString::from(format!("activity-track-clock-{track_idx}"))),
@@ -681,7 +682,8 @@ impl MuApp {
                 )
                 .into_any_element()
             } else {
-                format_duration(track_ms).into_any_element()
+                // No clock before a worker has begun.
+                (if begun { format_duration(track_ms) } else { String::new() }).into_any_element()
             };
 
             let status_col = div()

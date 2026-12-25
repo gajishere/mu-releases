@@ -2,6 +2,20 @@
 
 All notable changes to mu are listed here. Versions follow [semantic versioning](https://semver.org).
 
+## 0.5.8 (2026-12-26)
+
+### New
+- **Workers can wait for each other.** The lead hands over one task list, and mu starts each task as soon as what it needs is done and a worker is free. A task can also start in the middle of another one, once that worker says a part is ready. What one worker changed is there for the next.
+- **Any color as the background.** Settings → Appearance has **Custom** beside Void, Obsidian, Midnight and Paper. Pick or type a color, and text, panels and lines adjust so everything stays readable.
+- **The lead can step in.** It can stop one worker, get an important result early, and give a task a time limit.
+
+### Better
+- **No task gets lost.** With more tasks than workers, the rest wait for their turn. Before, they were dropped without a word.
+- **Each role keeps its own worker limit**, and 12 workers in Settings now really means 12. Before, mu stopped at 8.
+- **Waiting workers say what they wait for**, and their time starts when they do.
+- **A broken task list is reported to the lead** with what is wrong, instead of being ignored.
+- **mu cleans up after workers.** When a worker is done, its build output is deleted. Its code and unsaved changes stay.
+
 ## 0.5.7 (2026-12-26)
 
 ### New

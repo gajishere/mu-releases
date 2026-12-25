@@ -1,6 +1,6 @@
 use gpui_kit::{Rgba, rgb};
 
-use crate::config::{AppearanceSettings, SurfaceTheme};
+use crate::config::{AppearanceSettings, Surface, SurfaceTheme};
 pub use crate::ui::palette::{WCAG_AA_NORMAL_TEXT, best_contrast_ink};
 use crate::ui::palette::{
     ACCENT_PRESETS, OledPalette, accent_label_ink, blend_over, wcag_contrast,
@@ -190,13 +190,13 @@ pub fn rgb_value_from_track_x(x_px: f32, track: RgbTrackBounds) -> u8 {
     (t * 255.0).round().clamp(0.0, 255.0) as u8
 }
 
-pub fn is_paper_monochrome_remapped(theme: SurfaceTheme, accent: RgbColor) -> bool {
+pub fn is_paper_monochrome_remapped(theme: Surface, accent: RgbColor) -> bool {
     theme.is_light() && accent.to_u32() == PAPER_MONOCHROME_SOURCE_RGB
 }
 
 #[derive(Debug, Clone)]
 pub struct SurfaceContrastReport {
-    pub theme: SurfaceTheme,
+    pub theme: Surface,
     pub palette: OledPalette,
     pub paper_monochrome_remapped: bool,
     pub effective_accent_hex: String,
@@ -216,13 +216,14 @@ pub struct SurfaceContrastReport {
 }
 
 impl SurfaceContrastReport {
-    pub fn compute(theme: SurfaceTheme, accent: RgbColor) -> Self {
+    pub fn compute(theme: impl Into<Surface>, accent: RgbColor) -> Self {
+        let theme = theme.into();
         let accent_hex = accent.to_hex();
-        let app = AppearanceSettings {
-            theme,
+        let mut app = AppearanceSettings {
             accent_hex: accent_hex.clone(),
             ..AppearanceSettings::default()
         };
+        app.set_surface(theme);
         let palette = OledPalette::from_appearance(&app);
         let paper_monochrome_remapped = is_paper_monochrome_remapped(theme, accent);
         let effective_accent_hex = if paper_monochrome_remapped {
@@ -278,7 +279,9 @@ fn push_unique_notice(out: &mut Vec<&'static str>, notice: &'static str) {
 
 #[derive(Debug, Clone)]
 pub struct ThemeStudioState {
-    pub draft_theme: SurfaceTheme,
+    pub draft_theme: Surface,
+    /// The user's own background color, compared next to the ready-made themes.
+    pub own_color: Option<u32>,
     pub hex_input: String,
     pub last_valid_rgb: RgbColor,
     pub input_error: Option<HexParseError>,
@@ -291,7 +294,8 @@ impl ThemeStudioState {
         let rgb = parse_strict_hex_rgb(&app.accent_hex)
             .unwrap_or_else(|_| RgbColor::from_u32(0xF75275));
         Self {
-            draft_theme: app.theme,
+            draft_theme: app.surface(),
+            own_color: app.own_color(),
             hex_input: rgb.to_hex(),
             last_valid_rgb: rgb,
             input_error: None,
@@ -305,7 +309,8 @@ impl ThemeStudioState {
     pub fn sync_from_appearance(&mut self, app: &AppearanceSettings) {
         let rgb = parse_strict_hex_rgb(&app.accent_hex)
             .unwrap_or_else(|_| RgbColor::from_u32(0xF75275));
-        self.draft_theme = app.theme;
+        self.draft_theme = app.surface();
+        self.own_color = app.own_color();
         self.last_valid_rgb = rgb;
         self.hex_input = rgb.to_hex();
         self.input_error = None;
@@ -327,6 +332,7 @@ impl ThemeStudioState {
     /// Clears `has_unsaved_draft` if the user's Studio edits now match `active`.
     /// Never flips a clean state to dirty just because `active` changed externally.
     pub fn refresh_unsaved_draft(&mut self, active: &AppearanceSettings) {
+        self.own_color = active.own_color();
         if self.has_unsaved_draft {
             self.has_unsaved_draft = self.is_dirty(active);
         }
@@ -340,7 +346,8 @@ impl ThemeStudioState {
         accent_name_for_hex(&self.draft_accent_hex())
     }
 
-    pub fn select_surface(&mut self, theme: SurfaceTheme) -> bool {
+    pub fn select_surface(&mut self, theme: impl Into<Surface>) -> bool {
+        let theme = theme.into();
         self.active_rgb_drag = None;
         if self.draft_theme == theme {
             return false;
@@ -438,7 +445,7 @@ impl ThemeStudioState {
         let active_hex = parse_strict_hex_rgb(&active.accent_hex)
             .map(|c| c.to_hex())
             .unwrap_or_else(|_| active.accent_hex.to_uppercase());
-        self.draft_theme != active.theme || self.draft_accent_hex() != active_hex
+        self.draft_theme != active.surface() || self.draft_accent_hex() != active_hex
     }
 
     pub fn is_dirty(&self, active: &AppearanceSettings) -> bool {
@@ -462,13 +469,13 @@ impl ThemeStudioState {
         }
         let normalized = self.last_valid_rgb.to_hex();
         self.hex_input = normalized.clone();
-        active.theme = self.draft_theme;
+        active.set_surface(self.draft_theme);
         active.accent_hex = normalized;
         self.has_unsaved_draft = false;
         true
     }
 
-    pub fn contrast_report(&self, theme: SurfaceTheme) -> SurfaceContrastReport {
+    pub fn contrast_report(&self, theme: impl Into<Surface>) -> SurfaceContrastReport {
         SurfaceContrastReport::compute(theme, self.last_valid_rgb)
     }
 
@@ -640,6 +647,8 @@ mod tests {
     #[test]
     fn apply_only_mutates_theme_and_accent_and_revert_restores_active() {
         let mut active = AppearanceSettings {
+            surface_hex: None,
+            custom_surface: false,
             theme: SurfaceTheme::ObsidianCharcoal,
             accent_hex: "#3B82F6".into(),
             panel_bg_hex: Some("#141926".into()),

@@ -2,7 +2,7 @@ use std::ops::Range;
 
 use gpui_kit::Keystroke;
 
-use crate::config::{AnimationFeel, AppearanceSettings, SurfaceTheme, UiDensity};
+use crate::config::{AnimationFeel, AppearanceSettings, Surface, SurfaceTheme, UiDensity};
 use crate::model::{ModelTemplate, Provider};
 use crate::ui::palette::{ACCENT_PRESETS, parse_hex_rgb};
 
@@ -75,6 +75,8 @@ pub enum PaletteAction {
     ToggleShowArchived,
     SwitchSession { session_id: String },
     SetSurfaceTheme(SurfaceTheme),
+    /// The user's own background color, with its picker in Settings.
+    CustomSurface,
     SetAccentHex(String),
     SetDensity(UiDensity),
     ResetSessionsWidth,
@@ -1091,7 +1093,7 @@ pub fn build_catalog(ctx: &PaletteCatalogContext<'_>) -> Vec<PaletteCommand> {
             category: CommandCategory::Theme,
             category_tag: "Theme",
             shortcut: None,
-            is_current: ctx.appearance.theme == theme,
+            is_current: ctx.appearance.surface() == theme,
             accent_title: false,
             icon: CommandIcon::Palette,
             keywords,
@@ -1099,6 +1101,21 @@ pub fn build_catalog(ctx: &PaletteCatalogContext<'_>) -> Vec<PaletteCommand> {
             catalog_order: 0,
         });
     }
+
+    push(PaletteCommand {
+        id: "theme:custom".into(),
+        title: "Surface: Custom".into(),
+        subtitle: Some("Any background color".into()),
+        category: CommandCategory::Theme,
+        category_tag: "Theme",
+        shortcut: None,
+        is_current: matches!(ctx.appearance.surface(), Surface::Custom(_)),
+        accent_title: false,
+        icon: CommandIcon::Palette,
+        keywords: ["theme", "surface", "appearance", "custom", "background", "color", "hex"].map(String::from).to_vec(),
+        action: PaletteAction::CustomSurface,
+        catalog_order: 0,
+    });
 
     // 5. Accent presets.
     for (name, hex) in ACCENT_PRESETS {
@@ -1474,16 +1491,16 @@ mod tests {
         let ctx = sample_context(&[], &appearance);
         let results = filter_commands(&ctx, "");
 
-        // 44 actions (40 static + 4 session-rail) + 5 built-in templates + 2 sessions + 4 themes + 7 accents + 3 densities + 2 motion
-        assert_eq!(results.len(), 44 + 5 + 2 + 4 + 7 + 3 + 2);
+        // 44 actions (40 static + 4 session-rail) + 5 built-in templates + 2 sessions + 4 themes and Custom + 7 accents + 3 densities + 2 motion
+        assert_eq!(results.len(), 44 + 5 + 2 + 5 + 7 + 3 + 2);
         assert_eq!(results[0].category, CommandCategory::Action);
         assert_eq!(results[43].category, CommandCategory::Action);
         assert_eq!(results[44].category, CommandCategory::Template);
         assert_eq!(results[49].category, CommandCategory::Session);
         assert_eq!(results[51].category, CommandCategory::Theme);
-        assert_eq!(results[55].category, CommandCategory::Accent);
-        assert_eq!(results[62].category, CommandCategory::Density);
-        assert_eq!(results[65].category, CommandCategory::Motion);
+        assert_eq!(results[56].category, CommandCategory::Accent);
+        assert_eq!(results[63].category, CommandCategory::Density);
+        assert_eq!(results[66].category, CommandCategory::Motion);
 
         // Current markers match active session & appearance
         assert!(results.iter().any(|c| c.id == "session:sess-1" && c.is_current));

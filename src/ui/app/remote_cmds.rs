@@ -1236,6 +1236,8 @@ pub(super) mod tests {
 
     fn worker(id: &str, out: &str) -> ActiveWorkerSnapshot {
         ActiveWorkerSnapshot {
+            task_id: None,
+            waits_for: None,
             id: id.into(),
             index: 0,
             role: "Coder".into(),

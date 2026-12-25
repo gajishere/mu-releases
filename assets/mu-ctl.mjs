@@ -33,6 +33,11 @@
  *   show_media           '{"files":["out/a.png","C:/x/film.mp4"],"caption":"before and after"}'
  *                                               (shows up to 12 local pictures/videos in the conversation; relative paths
  *                                               start at the session folder; png jpg webp gif bmp svg mp4 m4v mov webm mkv)
+ *   dispatch_workers     '{"tasks":[{"id":"build","role":"Worker","task":"..."},{"role":"Worker","task":"...","after":["build"]}]}'
+ *                                               (starts workers in the background, for a lead in Build mode; same fields as
+ *                                               a mu_delegate block: id, after, report, max_minutes)
+ *   stop_worker          '{"worker":"build"}'   (stops one running or waiting worker of this session: the id of its task,
+ *                                               or its number)
  *   make_image           '{"prompt":"a flat orange cat icon","files":["ref.png"],"with":"gpt"}'
  *                                               (makes one picture with the user's GPT or Gemini plan and shows it in the
  *                                               conversation; files = up to 5 pictures to change or follow; with = gpt|gemini,

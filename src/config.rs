@@ -49,6 +49,42 @@ impl SurfaceTheme {
     }
 }
 
+/// What is behind everything: a ready-made theme, or a color of the user's own (`0xRRGGBB`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Surface {
+    Theme(SurfaceTheme),
+    Custom(u32),
+}
+
+impl From<SurfaceTheme> for Surface {
+    fn from(theme: SurfaceTheme) -> Self {
+        Surface::Theme(theme)
+    }
+}
+
+impl PartialEq<SurfaceTheme> for Surface {
+    fn eq(&self, other: &SurfaceTheme) -> bool {
+        *self == Surface::Theme(*other)
+    }
+}
+
+impl Surface {
+    pub fn label(&self) -> &'static str {
+        match self {
+            Surface::Theme(t) => t.label(),
+            Surface::Custom(_) => "Custom",
+        }
+    }
+
+    /// Whether it carries dark text.
+    pub fn is_light(&self) -> bool {
+        match self {
+            Surface::Theme(t) => t.is_light(),
+            Surface::Custom(c) => !crate::ui::palette::wants_light_text(gpui_kit::rgb(*c)),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum FontScale {
     Compact,
@@ -234,6 +270,12 @@ pub const CODE_FONT: &str = "Geist Mono";
 #[serde(default)]
 pub struct AppearanceSettings {
     pub theme: SurfaceTheme,
+    /// The background color of the user's own (`#RRGGBB`). Kept while a ready-made theme is on.
+    #[serde(default)]
+    pub surface_hex: Option<String>,
+    /// `surface_hex` is on, not `theme`.
+    #[serde(default)]
+    pub custom_surface: bool,
     #[serde(default = "default_accent_hex")]
     pub accent_hex: String,
     #[serde(default)]
@@ -254,6 +296,27 @@ pub struct AppearanceSettings {
 }
 
 impl AppearanceSettings {
+    pub fn surface(&self) -> Surface {
+        match self.own_color() {
+            Some(c) if self.custom_surface => Surface::Custom(c),
+            _ => Surface::Theme(self.theme),
+        }
+    }
+
+    /// The user's own background color, on or not.
+    pub fn own_color(&self) -> Option<u32> {
+        self.surface_hex.as_deref().and_then(crate::ui::palette::parse_strict_hex_u32)
+    }
+
+    pub fn set_surface(&mut self, surface: impl Into<Surface>) {
+        let surface = surface.into();
+        self.custom_surface = matches!(surface, Surface::Custom(_));
+        match surface {
+            Surface::Theme(t) => self.theme = t,
+            Surface::Custom(c) => self.surface_hex = Some(format!("#{c:06X}")),
+        }
+    }
+
     /// Moves the old default code font to the new one, once: picked again later, it stays.
     fn adopt_own_fonts(&mut self) {
         if !std::mem::replace(&mut self.own_fonts, true) && self.code_font == "JetBrains Mono" {
@@ -266,6 +329,8 @@ impl Default for AppearanceSettings {
     fn default() -> Self {
         Self {
             theme: SurfaceTheme::AmoledPureBlack,
+            surface_hex: None,
+            custom_surface: false,
             accent_hex: default_accent_hex(),
             panel_bg_hex: None,
             font_scale: FontScale::Default,
@@ -1744,6 +1809,26 @@ pub fn format_compact_token_limit(n: u64) -> String {
 mod tests {
     use super::*;
     use crate::model::AgentRoleKind;
+
+    /// A broken extension stops every Pi session, and nothing else would notice before a user does.
+    #[test]
+    fn the_pi_extension_is_valid_code() {
+        let Ok(node) = which::which("node") else { return };
+        let dir = std::env::temp_dir().join(format!("mu-ext-check-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let (js, source) = (dir.join("x.mjs"), concat!(env!("CARGO_MANIFEST_DIR"), "/assets/mu-pi-extension.ts"));
+        let strip = "const m = require('node:module'), f = require('node:fs'), [, src, out] = process.argv; \
+                     if (!m.stripTypeScriptTypes) process.exit(9); \
+                     f.writeFileSync(out, m.stripTypeScriptTypes(f.readFileSync(src, 'utf8')))";
+        let made = std::process::Command::new(&node).args(["-e", strip, source]).arg(&js).output().unwrap();
+        // 9: a Node too old to read TypeScript.
+        if made.status.code() != Some(9) {
+            assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stderr));
+            let ok = std::process::Command::new(&node).arg("--check").arg(&js).output().unwrap();
+            assert!(ok.status.success(), "{}", String::from_utf8_lossy(&ok.stderr));
+        }
+        let _ = fs::remove_dir_all(dir);
+    }
 
     #[test]
     fn claude_mcp_scope_strict_truth_table() {

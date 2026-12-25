@@ -2405,6 +2405,8 @@ fn extract_worker_snapshots(details: &Value) -> Vec<ActiveWorkerSnapshot> {
                     .unwrap_or(0),
             };
             ActiveWorkerSnapshot {
+                task_id: None,
+                waits_for: None,
                 id: format!("pi-w-{idx}"),
                 index: idx,
                 role,

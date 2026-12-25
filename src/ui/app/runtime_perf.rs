@@ -2457,6 +2457,8 @@ mod tests {
             status: ChecklistStatus::InProgress,
         });
         s1.active_workers.push(ActiveWorkerSnapshot {
+            task_id: None,
+            waits_for: None,
             id: "w1".into(),
             index: 0,
             role: "Worker".into(),

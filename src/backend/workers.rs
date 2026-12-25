@@ -13,6 +13,7 @@ use tokio::sync::{mpsc, watch};
 
 use crate::model::{ActiveWorkerSnapshot, WorkerRunStatus};
 
+use super::task_list::Slots;
 use super::{AgentEvent, ApprovalDecision, ApprovalInbox};
 
 /// Combined synthesis payload sent back to the Lead when a background wave finishes.
@@ -27,6 +28,8 @@ pub struct WaveSynthesisPayload {
     pub delegation_rounds_used: usize,
     pub any_worker_failed: bool,
     pub enforcing: bool,
+    /// One result ahead of the rest of its wave.
+    pub early: bool,
 }
 
 /// Merges multiple wave syntheses (collected while the Lead was mid-chat) into one combined
@@ -50,6 +53,7 @@ pub fn merge_wave_syntheses(items: Vec<WaveSynthesisPayload>) -> Option<WaveSynt
     let mut delegation_rounds_used = first.delegation_rounds_used;
     let mut any_worker_failed = first.any_worker_failed;
     let mut enforcing = first.enforcing;
+    let mut early = first.early;
 
     for item in iter {
         wave_id = item.wave_id;
@@ -67,6 +71,7 @@ pub fn merge_wave_syntheses(items: Vec<WaveSynthesisPayload>) -> Option<WaveSynt
         delegation_rounds_used = delegation_rounds_used.max(item.delegation_rounds_used);
         any_worker_failed |= item.any_worker_failed;
         enforcing |= item.enforcing;
+        early &= item.early;
     }
 
     Some(WaveSynthesisPayload {
@@ -79,6 +84,7 @@ pub fn merge_wave_syntheses(items: Vec<WaveSynthesisPayload>) -> Option<WaveSynt
         delegation_rounds_used,
         any_worker_failed,
         enforcing,
+        early,
     })
 }
 
@@ -87,11 +93,14 @@ struct WaveSlot {
     cancel_all_tx: watch::Sender<bool>,
     worker_cancel_txs: HashMap<String, watch::Sender<bool>>,
     approval_tx: mpsc::UnboundedSender<ApprovalDecision>,
+    stopped_by_lead: Arc<Mutex<HashSet<String>>>,
 }
 
 pub struct WorkerRegistry {
     slots: Mutex<HashMap<String, Vec<WaveSlot>>>,
     next_id: AtomicU64,
+    /// Busy workers per session: waves side by side share its limits.
+    busy: Mutex<HashMap<String, Arc<Slots>>>,
 }
 
 pub struct WaveTicket {
@@ -99,6 +108,7 @@ pub struct WaveTicket {
     pub cancel_all_rx: watch::Receiver<bool>,
     pub worker_cancel_rxs: HashMap<String, watch::Receiver<bool>>,
     pub inbox: Arc<ApprovalInbox>,
+    pub stopped_by_lead: Arc<Mutex<HashSet<String>>>,
     session_id: String,
     tx: mpsc::UnboundedSender<AgentEvent>,
     registry: Arc<WorkerRegistry>,
@@ -109,6 +119,7 @@ impl WorkerRegistry {
     pub fn new() -> Arc<Self> {
         Arc::new(Self {
             slots: Mutex::new(HashMap::new()),
+            busy: Mutex::default(),
             // Seed from wall-clock millis so wave ids stay distinct across app restarts.
             next_id: AtomicU64::new(
                 std::time::SystemTime::now()
@@ -122,6 +133,10 @@ impl WorkerRegistry {
 
     fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<String, Vec<WaveSlot>>> {
         self.slots.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub fn slots(&self, session_id: &str) -> Arc<Slots> {
+        self.busy.lock().unwrap_or_else(|e| e.into_inner()).entry(session_id.to_string()).or_default().clone()
     }
 
     pub fn alloc_wave_id(&self) -> u64 {
@@ -144,6 +159,7 @@ impl WorkerRegistry {
             worker_cancel_rxs.insert(wid.clone(), w_rx);
         }
         let (approval_tx, approval_rx) = mpsc::unbounded_channel::<ApprovalDecision>();
+        let stopped_by_lead: Arc<Mutex<HashSet<String>>> = Arc::default();
         {
             let mut slots = self.lock();
             slots
@@ -154,6 +170,7 @@ impl WorkerRegistry {
                     cancel_all_tx,
                     worker_cancel_txs,
                     approval_tx,
+                    stopped_by_lead: stopped_by_lead.clone(),
                 });
         }
         WaveTicket {
@@ -161,6 +178,7 @@ impl WorkerRegistry {
             cancel_all_rx,
             worker_cancel_rxs,
             inbox: ApprovalInbox::new(approval_rx),
+            stopped_by_lead,
             session_id: session_id.to_string(),
             tx,
             registry: Arc::clone(self),
@@ -205,6 +223,16 @@ impl WorkerRegistry {
             }
         }
         false
+    }
+
+    /// The same for the lead, which its report then says.
+    pub fn cancel_worker_for_lead(&self, session_id: &str, worker_id: &str) -> bool {
+        if let Some(waves) = self.lock().get(session_id) {
+            for wave in waves.iter().filter(|w| w.worker_cancel_txs.contains_key(worker_id)) {
+                wave.stopped_by_lead.lock().unwrap_or_else(|e| e.into_inner()).insert(worker_id.to_string());
+            }
+        }
+        self.cancel_worker(session_id, worker_id)
     }
 
     /// Cancels every live wave (and every individual worker watch) in `session_id`.
@@ -344,6 +372,40 @@ fn single_line_snippet(text: &str, max_chars: usize) -> String {
     }
 }
 
+/// The one worker the lead means: a row's own id, the name of its task, or its number ("2", "#2").
+/// Only workers for which `is_live` holds count.
+pub fn find_worker<'a>(
+    workers: &'a [ActiveWorkerSnapshot],
+    wanted: &str,
+    is_live: impl Fn(&str) -> bool,
+) -> Result<&'a ActiveWorkerSnapshot, String> {
+    let wanted = wanted.trim();
+    let live: Vec<&ActiveWorkerSnapshot> = workers
+        .iter()
+        .filter(|w| matches!(w.status, WorkerRunStatus::Running | WorkerRunStatus::Queued) && is_live(&w.id))
+        .collect();
+    let number = wanted.trim_start_matches('#').parse::<usize>().ok();
+    let ways: [&dyn Fn(&ActiveWorkerSnapshot) -> bool; 3] = [
+        &|w| w.id == wanted,
+        &|w| w.task_id.as_deref() == Some(wanted),
+        &|w| number == Some(w.index + 1),
+    ];
+    let found = ways.iter().map(|is| live.iter().filter(|w| is(w)).copied().collect::<Vec<_>>()).find(|f| !f.is_empty());
+    match found.as_deref() {
+        Some([one]) => Ok(one),
+        _ => {
+            let what = if found.is_some() { "several workers fit" } else { "no running or waiting worker of this session is called" };
+            let list: Vec<String> = live.iter().map(|w| worker_name(w)).collect();
+            Err(format!("{what} \"{wanted}\". Running or waiting: {}", if list.is_empty() { "none".into() } else { list.join("; ") }))
+        }
+    }
+}
+
+fn worker_name(w: &ActiveWorkerSnapshot) -> String {
+    let name = w.task_id.as_ref().map(|t| format!(" `{t}`")).unwrap_or_default();
+    format!("#{} {}{name} (worker {})", w.index + 1, w.role, w.id)
+}
+
 /// Builds a concise prompt note listing live background workers that are still Running/Queued so
 /// the Lead answers the user directly instead of re-delegating already-running work.
 pub fn format_active_workers_note(
@@ -371,15 +433,15 @@ pub fn format_active_workers_note(
             w.model_name,
             w.effort_label,
             w.sandbox,
-            w.status.label(),
+            w.status_text(),
         ));
         if !preview.is_empty() {
             out.push_str(&format!(" | latest: {preview}"));
         }
-        out.push('\n');
+        out.push_str(&format!("\n  (its id for stop_worker: {})\n", w.task_id.as_ref().unwrap_or(&w.id)));
     }
     out.push_str(
-        "Do NOT re-delegate tasks that are already running above — their full outputs and git worktree diffs will be delivered to you automatically when they finish. Answer the user's message directly.",
+        "Do NOT re-delegate tasks that are already running above — their full outputs and git worktree diffs will be delivered to you automatically when they finish. If one is no longer needed, `stop_worker` stops it. Answer the user's message directly.",
     );
     Some(out)
 }
@@ -423,6 +485,8 @@ mod tests {
             changed_files: Vec::new(),
             expanded: false,
             activity: Default::default(),
+            task_id: None,
+            waits_for: None,
         }
     }
 
@@ -599,6 +663,7 @@ mod tests {
                 delegation_rounds_used: 2,
                 any_worker_failed: false,
                 enforcing: false,
+                early: false,
             },
             WaveSynthesisPayload {
                 wave_id: 11,
@@ -610,6 +675,7 @@ mod tests {
                 delegation_rounds_used: 1,
                 any_worker_failed: true,
                 enforcing: true,
+                early: true,
             },
             WaveSynthesisPayload {
                 wave_id: 12,
@@ -621,6 +687,7 @@ mod tests {
                 delegation_rounds_used: 3,
                 any_worker_failed: false,
                 enforcing: false,
+                early: false,
             },
         ])
         .unwrap();

@@ -261,6 +261,8 @@ fn worker_row(id: &str, role: &str, status: WorkerRunStatus, with_activity: bool
         WorkerActivity::default()
     };
     ActiveWorkerSnapshot {
+        task_id: None,
+        waits_for: None,
         id: id.into(),
         index: 0,
         role: role.into(),

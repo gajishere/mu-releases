@@ -1746,7 +1746,7 @@ impl MuApp {
             out.push(self.render_plan_rows(r, true, p, cx));
             out.push(self.render_research_options(r, p, cx));
             let n = r.plan.angles.iter().filter(|a| !a.is_blank()).count();
-            let at_once = self.config.orchestration.global_max_workers.clamp(1, 8) as usize;
+            let at_once = self.config.orchestration.global_max_workers.clamp(1, 12) as usize;
             out.push(note(if n == 0 {
                 "The plan is empty. Add an angle, or describe the plan you want below.".into()
             } else if n > at_once {

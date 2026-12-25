@@ -173,7 +173,7 @@ impl MuApp {
             .collect();
         json!({"op": "status", "mu": {
             "exe": std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_default(),
-            "light": self.config.appearance.theme.is_light(),
+            "light": self.config.appearance.surface().is_light(),
             "accent": u32::from(self.palette().signal) >> 8,
             "sessions": sessions,
         }})

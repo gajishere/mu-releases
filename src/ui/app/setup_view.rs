@@ -872,9 +872,14 @@ impl MuApp {
 
     fn setup_look(&self, p: &OledPalette, cx: &mut Context<Self>) -> AnyElement {
         let look = &self.config.appearance;
-        let themes = SurfaceTheme::all().into_iter().map(|theme| {
-            let on = look.theme == theme;
-            let t = OledPalette::from_appearance(&AppearanceSettings { theme, panel_bg_hex: None, ..look.clone() });
+        let themes = SurfaceTheme::all().map(Surface::from).into_iter().chain([self.custom_surface()]).map(|theme| {
+            let on = match theme {
+                Surface::Custom(_) => look.custom_surface,
+                t => look.surface() == t,
+            };
+            let mut shown = AppearanceSettings { panel_bg_hex: None, ..look.clone() };
+            shown.set_surface(theme);
+            let t = OledPalette::from_appearance(&shown);
             a11y_option(div().id(SharedString::from(format!("setup-theme-{}", theme.label()))), p.signal, theme.label(), on, true)
                 .flex_1()
                 .h(px(46.))
@@ -891,12 +896,8 @@ impl MuApp {
                 .child(div().flex_shrink_0().w(px(14.)).h(px(26.)).rounded(crate::ui::palette::corner(4.)).border_1().border_color(t.line_strong).bg(t.bg_3))
                 .child(div().text_size(self.fs(13.)).font_medium().text_color(t.ink_1).child(theme.label()))
                 .on_click(cx.listener(move |this, _, window, cx| {
-                    // A dark panel on Paper, or a pale one on Void, would be unreadable.
-                    if this.config.appearance.theme.is_light() != theme.is_light() {
-                        this.config.appearance.panel_bg_hex = None;
-                        this.panel_color.reset(window, cx);
-                    }
-                    this.setup_restyle(cx, move |a| a.theme = theme)
+                    this.choose_surface(theme, window, cx);
+                    this.setup.cheer(960);
                 }))
         });
         let swatch = |id: String, name: &'static str, colour: Rgba, on: bool| {
@@ -916,7 +917,7 @@ impl MuApp {
                 this.setup_restyle(cx, move |a| a.accent_hex = hex.into())
             }))
         });
-        let panels = std::iter::once(("Same as the theme", None)).chain(panel_presets(look.theme.is_light()).into_iter().map(|(n, h)| (n, Some(h)))).map(|(name, hex)| {
+        let panels = std::iter::once(("Same as the theme", None)).chain(panel_presets(look.surface().is_light()).into_iter().map(|(n, h)| (n, Some(h)))).map(|(name, hex)| {
             let c = OledPalette::from_appearance(&AppearanceSettings { panel_bg_hex: hex.map(str::to_string), ..look.clone() }).panel_bg;
             swatch(format!("setup-panel-{name}"), name, c, look.panel_bg_hex.as_deref() == hex).on_click(cx.listener(move |this, _, window, cx| {
                 this.setup_restyle(cx, move |a| a.panel_bg_hex = hex.map(str::to_string));
@@ -929,6 +930,7 @@ impl MuApp {
             .flex()
             .flex_col()
             .child(div().mb(px(8.)).flex().gap(px(8.)).children(themes))
+            .children(self.render_background_picker(p, true, cx).map(|picker| div().my(px(8.)).child(picker)))
             .child(self.setup_setting(
                 "Accent color",
                 "Pick one, or type any hex code",
