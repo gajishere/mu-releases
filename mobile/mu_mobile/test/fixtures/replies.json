@@ -80,7 +80,7 @@
         "effort": "Med",
         "id": "t-1",
         "kind": "turn",
-        "model": "Claude Opus 5.5",
+        "model": "Claude Opus 5.6",
         "provider": "claude",
         "role": "Orchestrator",
         "streaming": false,
@@ -105,7 +105,7 @@
     "models": [
       {
         "id": "opus",
-        "name": "Claude Opus 5.5",
+        "name": "Claude Opus 5.6",
         "provider": "claude"
       },
       {
@@ -115,12 +115,22 @@
       },
       {
         "id": "sonnet",
-        "name": "Claude Sonnet 5.5",
+        "name": "Claude Sonnet 5.6",
         "provider": "claude"
       },
       {
         "id": "haiku",
         "name": "Claude Haiku 5.5",
+        "provider": "claude"
+      },
+      {
+        "id": "claude-opus-5-5",
+        "name": "Claude Opus 5.5",
+        "provider": "claude"
+      },
+      {
+        "id": "claude-sonnet-5-5",
+        "name": "Claude Sonnet 5.5",
         "provider": "claude"
       },
       {
@@ -296,6 +306,7 @@
     "state": {
       "active_session": {
         "actions": {
+          "check": false,
           "execute_plan": false,
           "retry": false,
           "review": false
@@ -303,6 +314,7 @@
         "active_workers": [],
         "activity": null,
         "branch": "main",
+        "check": null,
         "checklist": [],
         "context": {
           "cap": 1000000,
@@ -332,7 +344,7 @@
             "effort": "Med",
             "id": "t-1",
             "kind": "turn",
-            "model": "Claude Opus 5.5",
+            "model": "Claude Opus 5.6",
             "provider": "claude",
             "role": "Orchestrator",
             "streaming": false,
@@ -343,10 +355,18 @@
             "tokens_per_sec": 41.3,
             "tools": [
               {
+                "added": 0,
+                "details": false,
+                "id": "tc-Read-src/auth.rs",
+                "removed": 0,
                 "target": "src/auth.rs",
                 "verb": "Read"
               },
               {
+                "added": 0,
+                "details": false,
+                "id": "tc-Grep-redirect(",
+                "removed": 0,
                 "target": "redirect(",
                 "verb": "Grep"
               }
@@ -361,17 +381,18 @@
         "held": [],
         "id": "sess-idle",
         "lead": null,
+        "mode": "build",
         "nodes": [
           {
             "effort": "High",
-            "model": "Claude Opus 5.5",
+            "model": "Claude Opus 5.6",
             "role": "Lead",
             "sandbox": "main",
             "trigger": "entry"
           },
           {
             "effort": "Med",
-            "model": "Claude Sonnet 5.5",
+            "model": "Claude Sonnet 5.6",
             "role": "Worker",
             "sandbox": "worktree",
             "trigger": "on delegate"
@@ -389,6 +410,8 @@
         "pending_question": null,
         "project": "demo",
         "queued": 0,
+        "side_tasks": [],
+        "suggestion": null,
         "title": "Fix login redirect",
         "truncated_older": false,
         "working_dir": "C:/repo/demo"
@@ -422,7 +445,13 @@
         "diffs",
         "held_queue",
         "run_actions",
-        "missed"
+        "missed",
+        "chat",
+        "modes",
+        "tasks",
+        "tool_details",
+        "media",
+        "check"
       ],
       "desktop_session_id": "sess-idle",
       "needs_you": [],
@@ -440,7 +469,9 @@
         {
           "archived": false,
           "branch": "main",
+          "chat": false,
           "id": "sess-pinned",
+          "mode": "build",
           "needs_input": false,
           "pinned": true,
           "project": "demo",
@@ -452,7 +483,9 @@
         {
           "archived": false,
           "branch": "main",
+          "chat": false,
           "id": "sess-idle",
+          "mode": "build",
           "needs_input": false,
           "pinned": false,
           "project": "demo",
@@ -464,7 +497,9 @@
         {
           "archived": true,
           "branch": "main",
+          "chat": false,
           "id": "sess-archived",
+          "mode": "build",
           "needs_input": false,
           "pinned": false,
           "project": "demo",
@@ -514,7 +549,7 @@
     "effort": "high",
     "model": {
       "id": "sonnet",
-      "name": "Claude Sonnet 5.5",
+      "name": "Claude Sonnet 5.6",
       "provider": "claude"
     },
     "ok": true,

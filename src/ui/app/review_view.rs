@@ -52,6 +52,8 @@ pub(crate) struct ReviewController {
     /// The changes of the last turn while those are shown instead of all uncommitted ones.
     pub turn: Option<Arc<Vec<FileDiff>>>,
     pub pick: Option<Pick>,
+    /// The picked lines in the diff drawer: the file's content hash, the first and the last line picked.
+    pub drawer_pick: Option<(u64, usize, usize)>,
     /// The session and lines the comment being written is about.
     pub draft: Option<(String, LineComment)>,
     /// Comments not sent yet, by session.
@@ -84,6 +86,7 @@ impl ReviewController {
             session_diff_meta: HashMap::new(),
             turn: None,
             pick: None,
+            drawer_pick: None,
             draft: None,
             comments: HashMap::new(),
             last_synced_quick_sig: 0,
@@ -1982,7 +1985,7 @@ impl MuApp {
                     ),
             );
 
-        let comment_bar = self.render_review_comment_bar(&p, cx);
+        let comment_bar = self.render_review_comment_bar(&p, false, cx);
         let marks = LineMarks {
             pick: self.review.live_pick(),
             comments: self

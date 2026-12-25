@@ -100,7 +100,7 @@ class _SessionStatusLineState extends State<SessionStatusLine> {
           );
         }
         if (h.reviewing) return _line('Reviewing the changes', color: MuColors.ink2, dot: PulseDot(color: MuColors.signal));
-        final where = [h.project, h.branch].where((s) => s.isNotEmpty).join(' / ');
+        final where = h.chat ? 'Chat' : [h.project, h.branch].where((s) => s.isNotEmpty).join(' / ');
         return _line([if (h.stoppedByUser) 'Stopped', if (where.isNotEmpty) where].join('  ·  '));
       },
     );

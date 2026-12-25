@@ -3,6 +3,7 @@ import '../core_scope.dart';
 import '../material.dart';
 import '../squad_logic.dart';
 import '../theme.dart';
+import '../widgets/chat_extras.dart';
 import '../widgets/common.dart';
 import '../widgets/connection_banner.dart';
 import '../widgets/provider_mark.dart';
@@ -32,8 +33,9 @@ class LimitsScreen extends StatelessWidget {
                 builder: (context, _) {
                   final q = store.quotas.value;
                   return ListView(
-                    padding: EdgeInsets.fromLTRB(MuSpace.x4, MuSpace.x2, MuSpace.x4, MuSpace.x6 + MediaQuery.viewPaddingOf(context).bottom),
+                    padding: EdgeInsets.fromLTRB(MuSpace.x3, MuSpace.x2, MuSpace.x3, MuSpace.x6 + MediaQuery.viewPaddingOf(context).bottom),
                     children: [
+                      if (q.pace.isNotEmpty) const PaceStrip(),
                       _ProviderCard(name: 'Claude', provider: 'claude', quota: q.claude),
                       const SizedBox(height: MuSpace.x3),
                       _ProviderCard(name: 'Codex', provider: 'openai', quota: q.codex),
@@ -133,7 +135,7 @@ class _ProviderCard extends StatelessWidget {
           if (q == null)
             Text(
               noMeterNote
-                  ? 'No usage meter: Gemini does not report limits to the desktop.'
+                  ? 'No usage meter for this plan. Google reports limits only for some plans.'
                   : 'No usage data yet. Sign in to $name on the desktop to see your limits.',
               style: MuText.bodySmall,
             )
@@ -143,6 +145,7 @@ class _ProviderCard extends StatelessWidget {
             if (q.fiveHour != null) _Window(label: '5-hour', who: name, w: q.fiveHour!),
             if (q.fiveHour != null && q.weekly != null) const SizedBox(height: MuSpace.x3),
             if (q.weekly != null) _Window(label: 'Weekly', who: name, w: q.weekly!),
+            if (q.monthly != null && (q.weekly != null || q.fiveHour != null)) const SizedBox(height: MuSpace.x3),
             if (q.monthly != null) _Window(label: 'Monthly', who: name, w: q.monthly!),
           ],
         ],

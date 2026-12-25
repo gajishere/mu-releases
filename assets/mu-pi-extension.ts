@@ -757,6 +757,70 @@ async function isGitRepo(dir: string): Promise<boolean> {
 	}
 }
 
+const WORKTREE_INCLUDE = ".worktreeinclude";
+
+/** Copies a file or folder like `bring` in git.rs: packages are linked, links to other folders left out. */
+async function bring(from: string, to: string, link: boolean): Promise<void> {
+	try {
+		const st = await fs.promises.lstat(from);
+		if (st.isFile()) {
+			await fs.promises.mkdir(path.dirname(to), { recursive: true });
+			if (fs.existsSync(to)) return;
+			if (link && (await fs.promises.link(from, to).then(() => true, () => false))) return;
+			await fs.promises.copyFile(from, to, fs.constants.COPYFILE_EXCL);
+		} else if (st.isDirectory()) {
+			const name = path.basename(from);
+			// `.cache`, `.prisma`, `.bin` and the like are written into while working.
+			const linkInside = (link || name === "node_modules") && (name === "node_modules" || !name.startsWith("."));
+			await fs.promises.mkdir(to, { recursive: true });
+			const names = (await fs.promises.readdir(from)).filter((n) => n !== ".cache");
+			const next = async () => {
+				for (let n = names.pop(); n !== undefined; n = names.pop()) await bring(path.join(from, n), path.join(to, n), linkInside);
+			};
+			await Promise.all(Array.from({ length: name === "node_modules" ? 8 : 1 }, next));
+		}
+	} catch {
+		// A file that can't be brought is left out.
+	}
+}
+
+/** Brings the files named in `.worktreeinclude` into a fresh worktree, by the rules of `bring_ignored_files` in git.rs. */
+async function bringIgnoredFiles(repoDir: string, wtPath: string): Promise<void> {
+	try {
+		const top = (
+			await execFileAsync("git", ["rev-parse", "--show-toplevel"], { cwd: repoDir, encoding: "utf8", windowsHide: true })
+		).stdout.trim();
+		if (!top || !fs.existsSync(path.join(top, WORKTREE_INCLUDE))) return;
+		const { stdout: listed } = await execFileAsync(
+			"git",
+			["ls-files", "--others", "--ignored", "--directory", "-z", `--exclude-from=${WORKTREE_INCLUDE}`],
+			{ cwd: top, encoding: "utf8", maxBuffer: 64 * 1024 * 1024, windowsHide: true },
+		);
+		if (!listed) return;
+		// Asked in the worktree, whose `.gitignore` can differ from an edited one here.
+		const ignored = await new Promise<string>((resolve) => {
+			const child = spawn("git", ["check-ignore", "-z", "--stdin"], {
+				cwd: wtPath,
+				stdio: ["pipe", "pipe", "ignore"],
+				windowsHide: true,
+			});
+			const chunks: Buffer[] = [];
+			child.stdout.on("data", (c: Buffer) => chunks.push(c));
+			child.on("error", () => resolve(""));
+			child.on("close", () => resolve(Buffer.concat(chunks).toString("utf8")));
+			child.stdin.on("error", () => {});
+			child.stdin.end(listed);
+		});
+		for (const raw of ignored.split("\0")) {
+			const rel = raw.replace(/\/+$/, "");
+			if (!rel || path.isAbsolute(rel) || rel.split(/[\\/]/).includes("..")) continue;
+			await bring(path.join(top, rel), path.join(wtPath, rel), false);
+		}
+	} catch {
+		// The worker still runs, without these files.
+	}
+}
+
 async function createWorkerWorktree(repoDir: string, roleSlug: string, idx: number): Promise<string | null> {
 	const safe = roleSlug.replace(/[^\w-]+/g, "-").slice(0, 24) || "worker";
 	const wtPath = path.join(os.tmpdir(), `mu-wt-${safe}-${idx}-${Date.now().toString(36)}`);
@@ -766,6 +830,7 @@ async function createWorkerWorktree(repoDir: string, roleSlug: string, idx: numb
 			encoding: "utf8",
 			windowsHide: true,
 		});
+		await bringIgnoredFiles(repoDir, wtPath);
 		return wtPath;
 	} catch {
 		return null;

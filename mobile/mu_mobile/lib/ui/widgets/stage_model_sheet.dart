@@ -3,6 +3,7 @@ import '../../state/session_store.dart';
 import '../errors.dart';
 import '../format.dart';
 import '../material.dart';
+import '../motion.dart';
 import '../squad_logic.dart';
 import '../theme.dart';
 import 'common.dart';
@@ -17,12 +18,7 @@ Future<void> showStageModelSheet(
   required int stage,
   required StageNode node,
 }) {
-  return showModalBottomSheet<void>(
-    context: context,
-    isScrollControlled: true,
-    useSafeArea: true,
-    builder: (ctx) => _StageModelSheet(store: store, stage: stage, node: node),
-  );
+  return showMuSheet<void>(context, (_) => _StageModelSheet(store: store, stage: stage, node: node));
 }
 
 class _StageModelSheet extends StatefulWidget {
@@ -55,10 +51,12 @@ class _StageModelSheetState extends State<_StageModelSheet> {
 
   Future<void> _load() async {
     setState(() {
-      _loading = true;
+      _catalog = widget.store.modelCatalog.value;
+      _loading = _catalog == null;
       _error = '';
     });
-    final c = await widget.store.loadModels();
+    // The list changes when the user adds a provider on the desktop.
+    final c = await widget.store.loadModels(force: true);
     if (!mounted) return;
     setState(() {
       _loading = false;
@@ -67,7 +65,7 @@ class _StageModelSheetState extends State<_StageModelSheet> {
         _error = 'Could not load the model list from the desktop.';
       } else {
         for (final m in c.models) {
-          if (m.name == widget.node.model || m.id == widget.node.model) _modelId = m.id;
+          if (_modelId == null && (m.name == widget.node.model || m.id == widget.node.model)) _modelId = m.id;
         }
       }
     });
@@ -99,29 +97,41 @@ class _StageModelSheetState extends State<_StageModelSheet> {
     final running = widget.store.header.value.running;
     final c = _catalog;
     final role = widget.node.role.isEmpty ? 'Stage ${widget.stage + 1}' : widget.node.role;
-    final maxH = MediaQuery.sizeOf(context).height * 0.86;
     final providers = <String>[];
     if (c != null) {
       for (final m in c.models) {
         if (!providers.contains(m.provider)) providers.add(m.provider);
       }
     }
-    return ConstrainedBox(
-      constraints: BoxConstraints(maxHeight: maxH),
-      child: Padding(
-        padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
-        child: Column(
+    return MuSheet(
+      title: 'Model and effort',
+      footer: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (_error.isNotEmpty && c != null)
+            Padding(
+              padding: const EdgeInsets.only(bottom: MuSpace.x3),
+              child: Text(_error, style: MuText.bodySmall.copyWith(color: MuColors.danger)),
+            ),
+          MuButton(
+            label: 'Save',
+            kind: MuButtonKind.primary,
+            expand: true,
+            loading: _saving,
+            onPressed: (running || _modelId == null || c == null) ? null : _save,
+          ),
+        ],
+      ),
+      child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            const SheetHandle(),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: MuSpace.x4),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Semantics(header: true, child: Text('Change model / effort', style: MuText.headline)),
-                  const SizedBox(height: 2),
                   Text('$role  ·  now ${widget.node.model}${widget.node.effort.isEmpty ? '' : ' · ${widget.node.effort}'}', style: MuText.caption),
                   if (running)
                     Container(
@@ -146,15 +156,15 @@ class _StageModelSheetState extends State<_StageModelSheet> {
               ),
             ),
             const SizedBox(height: MuSpace.x2),
-            Flexible(
-              child: _loading
+            _loading
                   ? Padding(
                       padding: const EdgeInsets.all(MuSpace.x8),
                       child: Center(child: CircularProgressIndicator(strokeWidth: 2, color: MuColors.signal)),
                     )
-                  : ListView(
-                      shrinkWrap: true,
-                      padding: const EdgeInsets.fromLTRB(MuSpace.x4, MuSpace.x2, MuSpace.x4, MuSpace.x2),
+                  : Padding(
+                      padding: const EdgeInsets.fromLTRB(MuSpace.x4, MuSpace.x2, MuSpace.x4, 0),
+                      child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
                         if (c == null)
                           Padding(
@@ -199,24 +209,7 @@ class _StageModelSheetState extends State<_StageModelSheet> {
                       ],
                     ),
             ),
-            if (_error.isNotEmpty && c != null)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(MuSpace.x4, MuSpace.x2, MuSpace.x4, 0),
-                child: Text(_error, style: MuText.bodySmall.copyWith(color: MuColors.danger)),
-              ),
-            Padding(
-              // Clear of the system navigation bar / gesture area (the sheet's safe area only covers the top).
-              padding: EdgeInsets.fromLTRB(MuSpace.x4, MuSpace.x4, MuSpace.x4, MuSpace.x4 + MediaQuery.viewPaddingOf(context).bottom),
-              child: MuButton(
-                label: 'Save',
-                kind: MuButtonKind.primary,
-                expand: true,
-                loading: _saving,
-                onPressed: (running || _modelId == null || c == null) ? null : _save,
-              ),
-            ),
           ],
-        ),
       ),
     );
   }

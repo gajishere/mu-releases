@@ -1544,8 +1544,11 @@ google-ai-ultra  gemini-4-hydrogen          1M       65.5K    yes       yes
         // Merged into catalog, newly discovered models surface in collapsed picker while older ones stay collapsed
         let merged = merge_catalogs(&parsed, &[], &ModelSpec::catalog());
         let collapsed = filter_picker_models(&merged, Some(Provider::Anthropic), "opus", false);
-        assert!(collapsed.visible.iter().any(|m| m.cli_model_id == "claude-opus-5-6"));
-        assert!(collapsed.visible.iter().any(|m| m.cli_model_id == "claude-sonnet-5-6"));
+        assert!(collapsed.visible.iter().any(|m| m.cli_model_id == "claude-fable-5-4"));
+        // 5.6 is what "opus" and "sonnet" stand for: listed once, under those
+        for id in ["claude-opus-5-6", "claude-sonnet-5-6"] {
+            assert_eq!(collapsed.visible.iter().filter(|m| m.matches_id(id)).count(), 1, "{id}");
+        }
         assert!(!collapsed.visible.iter().any(|m| m.cli_model_id == "claude-haiku-4-5"));
         assert!(!collapsed.visible.iter().any(|m| m.cli_model_id == "claude-opus-4-5"));
         assert_eq!(

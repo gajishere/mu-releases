@@ -1138,7 +1138,7 @@ const REVOKED_LINE: &str = "{\"type\":\"error\",\"error\":\"Device access revoke
 /// Wire protocol version announced in `welcome` and in every snapshot (`mobile/PROTOCOL.md`).
 pub const REMOTE_PROTO: u32 = 2;
 /// Optional features this desktop supports; phones hide UI for caps that are missing.
-pub const REMOTE_CAPS: [&str; 18] = [
+pub const REMOTE_CAPS: [&str; 24] = [
     "ctx",
     "lead",
     "activity",
@@ -1157,6 +1157,12 @@ pub const REMOTE_CAPS: [&str; 18] = [
     "held_queue",
     "run_actions",
     "missed",
+    "chat",
+    "modes",
+    "tasks",
+    "tool_details",
+    "media",
+    "check",
 ];
 
 /// The `welcome` line sent after a successful hello.
@@ -2044,6 +2050,9 @@ mod tests {
         assert_eq!(w["proto"], 2);
         assert_eq!(w["server_now_ms"], 1234);
         let caps: Vec<&str> = w["caps"].as_array().unwrap().iter().map(|c| c.as_str().unwrap()).collect();
+        for c in ["chat", "modes", "tasks", "tool_details", "media", "check"] {
+            assert!(caps.contains(&c), "missing cap {c}");
+        }
         for c in ["ctx", "lead", "activity", "delegated", "git", "queue", "sessions_meta", "models", "reply_errors", "bypass", "attention"] {
             assert!(caps.contains(&c), "missing cap {c}");
         }

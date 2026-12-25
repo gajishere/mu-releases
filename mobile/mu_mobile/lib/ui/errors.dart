@@ -69,6 +69,16 @@ String humanErrorCode(String code, {bool isUnknownAction = false}) {
       return 'The desktop protects this file, so its content is not sent to the phone.';
     case 'queue_item_not_found':
       return 'That message was already sent or removed.';
+    case 'not_a_chat':
+      return 'This session is already in a project.';
+    case 'not_in_chat':
+      return 'A chat has no modes. Continue it in a project first.';
+    case 'task_not_found':
+      return 'That suggestion was already started or dismissed.';
+    case 'tool_not_found':
+      return 'The desktop has no more details of this step.';
+    case 'no_folder':
+      return 'A check needs a project folder.';
     case 'review_active':
       return 'A review is running. Stop it or wait for it to finish first.';
     case 'nothing_to_retry':
@@ -97,20 +107,23 @@ void refreshIfStale(SessionStore store, Reply r) {
 /// Where snackbars float: above the chat's bottom group (cards + composer), not over it. The chat screen
 /// reports the measured height; the shell says whether the chat tab is the visible one.
 abstract final class MuSnackAnchor {
+  /// The chat screen that measured last: while one session replaces another, two are mounted for a moment.
+  static Object? owner;
   static double bottomGroupHeight = 0;
   static bool onChat = true;
   static double get inset => onChat ? bottomGroupHeight : 0;
 }
 
 /// Floating snackbar in the app style. Safe to call with a stale context only when [mounted] was checked.
-void showMuSnack(BuildContext context, String message, {bool error = false}) {
+void showMuSnack(BuildContext context, String message, {bool error = false, SnackBarAction? action}) {
   final m = ScaffoldMessenger.maybeOf(context);
   if (m == null) return;
   m.hideCurrentSnackBar();
   m.showSnackBar(
     SnackBar(
       margin: EdgeInsets.fromLTRB(MuSpace.x4, 0, MuSpace.x4, MuSpace.x2 + MuSnackAnchor.inset),
-      duration: Duration(seconds: error ? 5 : 3),
+      duration: Duration(seconds: error || action != null ? 5 : 3),
+      action: action,
       content: Row(
         children: [
           if (error) ...[

@@ -74,7 +74,10 @@ void main() {
   testWidgets('session menu: context, plan mode, models; an older desktop hides what it lacks', (t) async {
     final rig = Rig();
     await pumpApp(t, rig);
-    await rig.connect(t, idle(fixture('snapshot_running')));
+    // A desktop from before Research on the phone: Plan is a switch.
+    final before = idle(fixture('snapshot_running'));
+    before['caps'] = [for (final c in before['caps'] as List) if (c != 'modes') c];
+    await rig.connect(t, before);
     await openMenu(t);
     expect(find.text('Context'), findsOneWidget);
     expect(find.text('Models'), findsOneWidget);
@@ -145,13 +148,13 @@ void main() {
     await pumpApp(t, rig);
     await rig.connect(t, idle(fixture('snapshot_running')));
     await openModels(t);
-    final row = find.bySemanticsLabel(RegExp('^Worker: Claude Sonnet 5.5'));
+    final row = find.bySemanticsLabel(RegExp('^Worker: Claude Sonnet 5.6'));
     await t.scrollUntilVisible(row, 200, scrollable: find.byType(Scrollable).last);
     await t.ensureVisible(row);
     await settle(t);
     await t.tap(row);
     await settle(t);
-    expect(find.text('Change model / effort'), findsOneWidget);
+    expect(find.text('Model and effort'), findsOneWidget);
     await t.tap(find.text('Claude Haiku 5.5'));
     await settle(t);
     await t.tap(find.text('High').last);
@@ -163,7 +166,7 @@ void main() {
     expect(s['model_id'], 'haiku');
     expect(s['effort'], 'high');
     expect(s['session_id'], isNotEmpty);
-    expect(find.text('Change model / effort'), findsNothing);
+    expect(find.text('Model and effort'), findsNothing);
     expectNoException(t);
     await rig.shutdown(t);
   });
@@ -178,7 +181,7 @@ void main() {
     await pumpApp(t, rig);
     await rig.connect(t, idle(fixture('snapshot_running')));
     await openModels(t);
-    final row = find.bySemanticsLabel(RegExp('^Worker: Claude Sonnet 5.5'));
+    final row = find.bySemanticsLabel(RegExp('^Worker: Claude Sonnet 5.6'));
     await t.scrollUntilVisible(row, 200, scrollable: find.byType(Scrollable).last);
     await t.ensureVisible(row);
     await settle(t);
@@ -189,7 +192,7 @@ void main() {
     await t.tap(find.text('Save'));
     await settle(t);
     expect(find.textContaining('A run is active'), findsOneWidget);
-    expect(find.text('Change model / effort'), findsOneWidget);
+    expect(find.text('Model and effort'), findsOneWidget);
     await rig.shutdown(t);
   });
 
@@ -200,11 +203,11 @@ void main() {
     await openModels(t);
     final note = find.textContaining('Models can only be changed between runs');
     await t.scrollUntilVisible(note, 200, scrollable: find.byType(Scrollable).last);
-    await t.ensureVisible(find.bySemanticsLabel(RegExp('^Worker: Claude Sonnet 5.5')));
+    await t.ensureVisible(find.bySemanticsLabel(RegExp('^Worker: Claude Sonnet 5.6')));
     await settle(t);
-    await t.tap(find.bySemanticsLabel(RegExp('^Worker: Claude Sonnet 5.5')));
+    await t.tap(find.bySemanticsLabel(RegExp('^Worker: Claude Sonnet 5.6')));
     await settle(t);
-    expect(find.text('Change model / effort'), findsNothing);
+    expect(find.text('Model and effort'), findsNothing);
     expect(rig.fake.sentOf('models'), isEmpty);
     expectNoException(t);
     await rig.shutdown(t);

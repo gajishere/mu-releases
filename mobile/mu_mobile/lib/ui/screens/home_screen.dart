@@ -8,9 +8,11 @@ import '../core_scope.dart';
 import '../errors.dart';
 import '../format.dart';
 import '../material.dart';
+import '../motion.dart';
 import '../theme.dart';
 import '../widgets/approval_card.dart';
 import '../widgets/bypass_strip.dart';
+import '../widgets/chat_extras.dart';
 import '../widgets/common.dart';
 import '../widgets/connection_banner.dart';
 import '../widgets/live_clock.dart';
@@ -32,6 +34,34 @@ List<SessionSummary> visibleSessions(List<SessionSummary> all, {String query = '
   return [...shown.where((s) => s.pinned), ...shown.where((s) => !s.pinned)];
 }
 
+/// [list] with every session right below the one it was started from, when that one is in the list too. True: a child.
+List<(SessionSummary, bool)> nestSessions(List<SessionSummary> list) {
+  final out = <(SessionSummary, bool)>[];
+  final ids = {for (final s in list) s.id}, done = <String>{};
+  void add(SessionSummary s, bool child) {
+    if (!done.add(s.id)) return;
+    out.add((s, child));
+    for (final c in list) {
+      if (c.parentId == s.id) add(c, true);
+    }
+  }
+
+  for (final s in list) {
+    if (!ids.contains(s.parentId)) add(s, false);
+  }
+  for (final s in list) {
+    add(s, false); // two that name each other as parent
+  }
+  return out;
+}
+
+/// What the row says below the title: where it works, and in which mode when that is not Build.
+String sessionPlace(SessionSummary s) => [
+      if (s.chat) 'Chat' else [s.project, s.branch].where((x) => x.isNotEmpty).join(' / '),
+      if (s.mode == 'plan') 'Plan',
+      if (s.mode == 'research') 'Research',
+    ].where((x) => x.isNotEmpty).join('  ·  ');
+
 /// The first screen: what is waiting for the user (answered right here), what is running, then the other sessions.
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -42,6 +72,10 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen> {
   final TextEditingController _query = TextEditingController();
+  late final FocusNode _focus = FocusNode()
+    ..addListener(() {
+      if (_focus.hasFocus && !_searching) setState(() => _searching = true);
+    });
   late final MuCore _core = CoreScope.of(context);
   bool _searching = false, _showArchived = false;
   Set<String> _seen = {};
@@ -61,6 +95,7 @@ class _HomeScreenState extends State<HomeScreen> {
     _core.openRequests.removeListener(_onTapped);
     _core.store.needsYou.removeListener(_onNeedsYou);
     _query.dispose();
+    _focus.dispose();
     super.dispose();
   }
 
@@ -90,6 +125,7 @@ class _HomeScreenState extends State<HomeScreen> {
   void _stopSearch() => setState(() {
         _searching = false;
         _query.clear();
+        _focus.unfocus();
       });
 
   @override
@@ -105,23 +141,36 @@ class _HomeScreenState extends State<HomeScreen> {
         backgroundColor: MuColors.bg0,
         floatingActionButton: ListenableBuilder(
           listenable: conn,
-          builder: (context, _) => conn.isConnected && !_searching
-              ? MuButton(
-                  label: 'New session',
-                  icon: Icons.add_rounded,
-                  kind: MuButtonKind.primary,
-                  onPressed: () => startNewSession(context),
-                )
-              : const SizedBox.shrink(),
+          builder: (context, _) => AnimatedSwitcher(
+            duration: MuMotion.d(context, MuMotion.page),
+            transitionBuilder: (child, a) => FadeTransition(
+              opacity: a,
+              child: ScaleTransition(scale: Tween(begin: 0.9, end: 1.0).animate(CurvedAnimation(parent: a, curve: MuMotion.out)), child: child),
+            ),
+            child: conn.isConnected && !_searching
+                ? MuButton(
+                    label: 'New session',
+                    icon: Icons.add_rounded,
+                    kind: MuButtonKind.primary,
+                    pill: true,
+                    onPressed: () => startNewSession(context),
+                  )
+                : const SizedBox.shrink(),
+          ),
         ),
         body: SafeArea(
           bottom: false,
           child: Column(
             children: [
-              _searching ? _searchBar() : _titleBar(conn),
+              // The title folds away and the field takes its place at the top.
+              MuSize(
+                duration: MuMotion.d(context, MuMotion.base),
+                child: _searching ? const SizedBox(width: double.infinity) : _titleBar(conn),
+              ),
+              if (_searching) const SizedBox(height: MuSpace.x2),
+              _searchField(),
               const ConnectionBanner(),
               const BypassStrip(),
-              if (!_searching) _searchField(),
               Expanded(
                 child: RefreshIndicator(
                   color: MuColors.ink1,
@@ -156,50 +205,52 @@ class _HomeScreenState extends State<HomeScreen> {
         ),
       );
 
+  /// One field in both states: tapping it opens the keyboard and turns the icon into Back.
   Widget _searchField() => Padding(
         padding: const EdgeInsets.fromLTRB(MuSpace.x3, MuSpace.x1, MuSpace.x3, MuSpace.x2),
-        child: Pressable(
-          radius: MuRadius.sm,
-          semanticLabel: 'Search sessions',
-          onTap: () => setState(() => _searching = true),
-          child: Container(
-            constraints: const BoxConstraints(minHeight: 48),
-            padding: const EdgeInsets.symmetric(horizontal: MuSpace.x3),
-            decoration: muSurface(MuLevel.base, radius: MuRadius.sm, fill: MuColors.bg1),
-            child: Row(
-              children: [
-                Icon(Icons.search_rounded, size: 18, color: MuColors.ink3),
-                const SizedBox(width: MuSpace.x2),
-                Text('Search', style: MuText.body.copyWith(color: MuColors.ink3)),
-              ],
-            ),
-          ),
-        ),
-      );
-
-  Widget _searchBar() => Padding(
-        padding: const EdgeInsets.only(right: MuSpace.x1),
-        child: Row(
-          children: [
-            MuIconButton(icon: Icons.arrow_back_rounded, label: 'Close search', color: MuColors.ink1, onPressed: _stopSearch),
-            Expanded(
-              child: TextField(
-                controller: _query,
-                autofocus: true,
-                style: MuText.body,
-                cursorColor: MuColors.ink1,
-                onChanged: (_) => setState(() {}),
-                textInputAction: TextInputAction.search,
-                decoration: InputDecoration(
-                  border: InputBorder.none,
-                  hintText: 'Search sessions',
-                  hintStyle: MuText.body.copyWith(color: MuColors.ink3),
+        child: Container(
+          constraints: const BoxConstraints(minHeight: 48),
+          decoration: BoxDecoration(color: MuColors.bg2, borderRadius: BorderRadius.circular(24)),
+          child: Row(
+            children: [
+              AnimatedSwitcher(
+                duration: MuMotion.d(context, MuMotion.page),
+                child: _searching
+                    ? MuIconButton(
+                        key: const ValueKey('back'),
+                        icon: Icons.arrow_back_rounded,
+                        label: 'Close search',
+                        color: MuColors.ink1,
+                        onPressed: _stopSearch,
+                      )
+                    : SizedBox(
+                        key: const ValueKey('icon'),
+                        width: 48,
+                        height: 48,
+                        child: Icon(Icons.search_rounded, size: 20, color: MuColors.ink3),
+                      ),
+              ),
+              Expanded(
+                child: TextField(
+                  controller: _query,
+                  focusNode: _focus,
+                  style: MuText.body,
+                  cursorColor: MuColors.ink1,
+                  onChanged: (_) => setState(() {}),
+                  textInputAction: TextInputAction.search,
+                  decoration: InputDecoration(
+                    border: InputBorder.none,
+                    hintText: 'Search sessions',
+                    hintStyle: MuText.body.copyWith(color: MuColors.ink3),
+                  ),
                 ),
               ),
-            ),
-            if (_query.text.isNotEmpty)
-              MuIconButton(icon: Icons.close_rounded, label: 'Clear search', onPressed: () => setState(_query.clear)),
-          ],
+              if (_query.text.isNotEmpty)
+                MuIconButton(icon: Icons.close_rounded, label: 'Clear search', onPressed: () => setState(_query.clear))
+              else
+                const SizedBox(width: MuSpace.x3),
+            ],
+          ),
         ),
       );
 
@@ -207,7 +258,7 @@ class _HomeScreenState extends State<HomeScreen> {
     final all = store.sessions.value;
     final query = _query.text;
     final pad = EdgeInsets.fromLTRB(0, MuSpace.x2, 0, 88 + MediaQuery.viewPaddingOf(context).bottom);
-    Widget row(SessionSummary s) => _SessionRow(key: ValueKey('row-${s.id}'), s: s);
+    Widget row(SessionSummary s, {bool child = false}) => _SessionRow(key: ValueKey('row-${s.id}'), s: s, child: child);
 
     if (query.trim().isNotEmpty) {
       final hits = visibleSessions(all, query: query, showArchived: true);
@@ -220,12 +271,47 @@ class _HomeScreenState extends State<HomeScreen> {
       );
     }
 
+    if (_searching) {
+      final projects = {for (final s in all) if (s.project.isNotEmpty && !s.chat) s.project}.toList()
+        ..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+      return ListView(
+        padding: pad,
+        children: [
+          if (projects.isNotEmpty) const _Section('Projects'),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: MuSpace.x4, vertical: MuSpace.x2),
+            child: Wrap(
+              spacing: MuSpace.x2,
+              runSpacing: MuSpace.x2,
+              children: [
+                for (final p in projects)
+                  MuChip(
+                    label: p,
+                    onTap: () => setState(() {
+                      _query.text = p;
+                      _focus.unfocus();
+                    }),
+                  ),
+              ],
+            ),
+          ),
+        ],
+      );
+    }
+
     final cards = store.needsYou.value;
     final carded = {for (final n in cards) n.sessionId};
     final shown = [for (final s in visibleSessions(all)) if (!carded.contains(s.id)) s];
     final waiting = shown.where(sessionNeedsYou).toList();
     final running = shown.where((s) => !sessionNeedsYou(s) && s.running).toList();
-    final rest = shown.where((s) => !sessionNeedsYou(s) && !s.running).toList();
+    final rest = nestSessions(shown.where((s) => !sessionNeedsYou(s) && !s.running).toList());
+    // A child goes with the session above it, whenever it was last used.
+    final groups = <String, List<(SessionSummary, bool)>>{};
+    var group = '';
+    for (final r in rest) {
+      if (!r.$2) group = _when(r.$1);
+      (groups[group] ??= []).add(r);
+    }
     final archived = [for (final s in all) if (s.archived && !carded.contains(s.id)) s];
     // When the list of cards changes, every card may have moved: see [ApprovalBody.armKey].
     final armKey = cards.map((n) => '${n.sessionId}:${n.approval?.id}').join('|');
@@ -234,13 +320,14 @@ class _HomeScreenState extends State<HomeScreen> {
       children: [
         if (all.isEmpty) const _Message('No sessions yet. Start one and it runs on your desktop.'),
         const _StayOffer(),
+        Padding(padding: const EdgeInsets.symmetric(horizontal: MuSpace.x3), child: PaceStrip(onTap: () => LimitsScreen.open(context))),
         if (cards.isNotEmpty || waiting.isNotEmpty) _Section('Needs you', count: cards.length + waiting.length),
         for (final n in cards) _NeedsYouCard(key: ValueKey('needs-${n.sessionId}'), item: n, armKey: armKey),
         for (final s in waiting) row(s),
         if (running.isNotEmpty) const _Section('Running'),
         for (final s in running) row(s),
         for (final group in const ['Pinned', 'Today', 'Yesterday', 'Earlier'])
-          for (final (i, s) in rest.where((s) => _when(s) == group).indexed) ...[if (i == 0) _Section(group), row(s)],
+          for (final (i, (s, child)) in (groups[group] ?? const []).indexed) ...[if (i == 0) _Section(group), row(s, child: child)],
         if (archived.isNotEmpty)
           Pressable(
             onTap: () => setState(() => _showArchived = !_showArchived),
@@ -251,12 +338,20 @@ class _HomeScreenState extends State<HomeScreen> {
               child: Row(
                 children: [
                   Expanded(child: Text('ARCHIVED (${archived.length})', style: MuText.overline)),
-                  Icon(_showArchived ? Icons.expand_less_rounded : Icons.expand_more_rounded, size: 20, color: MuColors.ink3),
+                  AnimatedRotation(
+                    turns: _showArchived ? 0.5 : 0,
+                    duration: MuMotion.d(context, MuMotion.base),
+                    curve: MuMotion.out,
+                    child: Icon(Icons.expand_more_rounded, size: 20, color: MuColors.ink3),
+                  ),
                 ],
               ),
             ),
           ),
-        if (_showArchived) for (final s in archived) row(s),
+        MuExpand(
+          open: _showArchived && archived.isNotEmpty,
+          builder: (_) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [for (final s in archived) row(s)]),
+        ),
       ],
     );
   }
@@ -411,8 +506,11 @@ class _NeedsYouCard extends StatelessWidget {
 
 /// Tap opens the session, long press shows rename / pin / archive (also in the session's own menu).
 class _SessionRow extends StatelessWidget {
-  const _SessionRow({super.key, required this.s});
+  const _SessionRow({super.key, required this.s, this.child = false});
   final SessionSummary s;
+
+  /// Started from the session above it.
+  final bool child;
 
   @override
   Widget build(BuildContext context) {
@@ -426,7 +524,7 @@ class _SessionRow extends StatelessWidget {
     };
     final at = DateTime.tryParse(s.updatedAt);
     final title = s.title.isEmpty ? 'Untitled session' : s.title;
-    final where = [s.project, s.branch].where((x) => x.isNotEmpty).join(' / ');
+    final where = sessionPlace(s);
     final age = at == null || s.running ? '' : fmtAgo(muNow().difference(at));
     return Pressable(
       radius: 0,
@@ -443,7 +541,7 @@ class _SessionRow extends StatelessWidget {
       onLongPress: () => showSessionActions(context, s),
       // Two lines like the desktop's list: title and age, then where it runs and how it is doing.
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: MuSpace.x4, vertical: MuSpace.x3),
+        padding: EdgeInsets.fromLTRB(child ? MuSpace.x8 : MuSpace.x4, MuSpace.x3, MuSpace.x4, MuSpace.x3),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [

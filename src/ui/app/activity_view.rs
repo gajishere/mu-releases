@@ -308,7 +308,7 @@ mod tests {
             id: id.into(),
             role: "Orchestrator".into(),
             kind: AgentRoleKind::Lead,
-            model: ModelSpec::opus_5_5(),
+            model: ModelSpec::opus(),
             effort: EffortLevel::High,
             ultracode: false,
             sandbox: SandboxMode::MainWorkspace,

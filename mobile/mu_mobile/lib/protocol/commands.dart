@@ -101,7 +101,7 @@ class MuCommand {
   String toString() => 'MuCommand($action, $params)';
 
   static const Set<String> _readOnly = {
-    'state', 'worker_output', 'entries_before', 'models', 'folders', 'diff_files', 'diff_file',
+    'state', 'worker_output', 'entries_before', 'models', 'folders', 'diff_files', 'diff_file', 'tool_details', 'media',
   };
 
   /// Commands that act on the session they name when sent with `target:true` (cap `any_session`).
@@ -109,6 +109,7 @@ class MuCommand {
   static const Set<String> _targetable = {
     'send_prompt', 'stop', 'continue', 'approve', 'answer_question', 'cancel_worker', 'compact', 'set_plan_mode',
     'set_stage_model', 'queue_edit', 'queue_remove', 'queue_send_now', 'run_action', 'worker_output', 'entries_before',
+    'chat_to_project', 'set_mode', 'start_task', 'dismiss_task',
   };
 
   /// Actions introduced by proto 2: unsupported on a legacy desktop.
@@ -255,7 +256,30 @@ class MuCommand {
   static MuCommand queueSendNow({required String sessionId}) =>
       MuCommand('queue_send_now', {'session_id': sessionId});
 
-  /// [kind]: `review|retry|execute_plan`.
+  // -- chats, modes, tasks, details (each behind its own cap) ------------------
+
+  /// A chat: one model, no folder. The desktop stays where it is.
+  static MuCommand newChat() => const MuCommand('new_session', {'chat': true, 'background': true});
+  static MuCommand chatToProject(String sessionId, String folder) =>
+      MuCommand('chat_to_project', {'session_id': sessionId, 'folder': folder});
+
+  /// [mode]: `build|plan|research`.
+  static MuCommand setMode(String mode, {required String sessionId}) =>
+      MuCommand('set_mode', {'session_id': sessionId, 'mode': mode});
+  static MuCommand startTask(String taskId, {required String sessionId}) =>
+      MuCommand('start_task', {'session_id': sessionId, 'task_id': taskId});
+  static MuCommand dismissTask(String taskId, {required String sessionId}) =>
+      MuCommand('dismiss_task', {'session_id': sessionId, 'task_id': taskId});
+
+  /// Read-only: `{ok, verb, target, added, removed, lines, truncated}`.
+  static MuCommand toolDetails(String toolId, {required String sessionId}) =>
+      MuCommand('tool_details', {'session_id': sessionId, 'tool_id': toolId});
+
+  /// Read-only: a picture the session shows, `{ok, mime, base64, width, height}`.
+  static MuCommand media(String src, {required String sessionId}) =>
+      MuCommand('media', {'session_id': sessionId, 'src': src});
+
+  /// [kind]: `review|retry|execute_plan|check`.
   static MuCommand runAction(String kind, {required String sessionId}) =>
       MuCommand('run_action', {'session_id': sessionId, 'kind': kind});
 }

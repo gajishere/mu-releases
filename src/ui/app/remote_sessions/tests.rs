@@ -4,8 +4,8 @@ use chrono::Local;
 use serde_json::{Value, json};
 
 use super::super::QuestionPromptItem;
-use super::super::remote_wire::{REMOTE_SNAPSHOT_BUDGET, RemoteSnapshotCtx};
-use super::super::runtime_perf::serialize_remote_state_snapshot_json_ctx;
+use super::super::remote_wire::{CheckWire, REMOTE_SNAPSHOT_BUDGET, RemoteSnapshotCtx};
+use super::super::runtime_perf::{question_wire, serialize_remote_state_snapshot_json_ctx};
 use super::*;
 use crate::model::{
     AgentNode, ApprovalRequest, DiffLine, FileDiff, FlightEntry, ImageAttachment,
@@ -99,6 +99,9 @@ fn routing_targets_guards_and_refuses() {
         assert_eq!(to(a, json!({"session_id": "b"})).unwrap_err()["error"], "session_mismatch", "{a}");
         assert_eq!(to(a, json!({})), Ok(Some("a".into())), "{a}");
     }
+    for a in ["chat_to_project", "set_mode", "start_task", "dismiss_task", "tool_details", "media"] {
+        assert_eq!(to(a, json!({"target": true, "session_id": "b"})), Ok(Some("b".into())), "{a}");
+    }
     // `target` must be exactly `true`.
     assert!(to("stop", json!({"target": "true", "session_id": "b"})).is_err());
     // Commands about no particular session.
@@ -106,7 +109,8 @@ fn routing_targets_guards_and_refuses() {
         assert_eq!(to(a, json!({"session_id": "b", "target": true})), Ok(None), "{a}");
     }
     for a in ["view_session", "folders", "diff_files", "diff_file", "queue_edit", "queue_remove",
-        "queue_send_now", "run_action"]
+        "queue_send_now", "run_action", "chat_to_project", "set_mode", "start_task", "dismiss_task",
+        "tool_details", "media"]
     {
         assert!(remote_cmds::is_known_action(a), "{a}");
     }
@@ -384,4 +388,165 @@ fn run_actions_follow_the_desktop_buttons() {
     assert!(plan_ready(&s));
     s.set_mode(SessionMode::Research);
     assert!(!plan_ready(&s));
+}
+
+fn line_for(s: &Session, q: Option<&PendingQuestion>, quotas: &ProviderQuotas, ctx: &RemoteSnapshotCtx<'_>) -> String {
+    serialize_remote_state_snapshot_json_ctx(
+        std::slice::from_ref(s),
+        s,
+        |_| false,
+        false,
+        0,
+        q,
+        quotas,
+        false,
+        &mut None,
+        true,
+        ctx,
+    )
+}
+
+fn choices(options: usize, text: usize) -> PendingQuestion {
+    let mut q = question("q", "x");
+    let it = &mut q.items[0];
+    it.header = "Auth".into();
+    it.options = (0..options).map(|i| format!("{i}{}", "o".repeat(text))).collect();
+    it.descriptions = (0..options).map(|i| format!("about {i}")).collect();
+    it.recommended = options.checked_sub(1);
+    q
+}
+
+#[test]
+fn chat_mode_tasks_suggestion_check_and_pace_are_on_the_wire() {
+    let mut s = session("a");
+    s.set_mode(SessionMode::Plan);
+    s.parent_id = Some("root".into());
+    s.side_tasks = vec![crate::model::SideTask { id: "t1".into(), title: "T".into(), why: "W".into(), prompt: "P".into() }];
+    let check = CheckWire { state: "failed", command: "cargo test".into(), headline: "1 failed".into(), stale: true };
+    let ctx = RemoteSnapshotCtx {
+        suggestion: Some("yes"),
+        check: Some(&check),
+        ..RemoteSnapshotCtx::bare()
+    };
+    let now = Local::now().timestamp();
+    let mut quotas = ProviderQuotas::default();
+    quotas.set(
+        crate::model::Provider::Anthropic,
+        crate::quota::ProviderQuota {
+            weekly: Some(crate::quota::QuotaWindow { used_pct: 60., resets_at_unix: Some(now + 4 * 86400) }),
+            updated_at_unix: now,
+            ..Default::default()
+        },
+    );
+    let line = line_for(&s, None, &quotas, &ctx);
+    let v: Value = serde_json::from_str(&line).unwrap();
+    let row = &v["sessions"][0];
+    assert_eq!((&row["chat"], &row["mode"], &row["parent_id"]), (&json!(false), &json!("plan"), &json!("root")));
+    let a = &v["active_session"];
+    assert_eq!(a["mode"], "plan");
+    assert_eq!(a["suggestion"], "yes");
+    assert_eq!(a["side_tasks"], json!([{"id": "t1", "title": "T", "why": "W"}]));
+    assert_eq!(a["check"], json!({"state": "failed", "command": "cargo test", "headline": "1 failed", "stale": true}));
+    assert_eq!(a["actions"]["check"], false);
+    assert_eq!(v["quotas"]["pace"][0]["name"], "Claude");
+    assert_eq!(v["quotas"]["pace"][0]["limit"], "weekly");
+    // The push dedup relies on this order.
+    let at = |key: &str| line.find(key).unwrap();
+    assert!(at("\"name\":\"Claude\"") < at("\"limit\":") && at("\"limit\":") < at("\"runs_out\":"));
+    assert!(line[at("\"limit\":")..at("\"runs_out\":")].contains("\"reset\":"));
+
+    let plain: Value = serde_json::from_str(&line_for(&session("b"), None, &ProviderQuotas::default(), &RemoteSnapshotCtx::bare())).unwrap();
+    assert!(plain["quotas"].get("pace").is_none());
+    assert!(plain["sessions"][0].get("parent_id").is_none());
+    assert_eq!(plain["active_session"]["suggestion"], Value::Null);
+    assert_eq!(plain["active_session"]["check"], Value::Null);
+}
+
+#[test]
+fn a_suggestion_waits_until_nothing_else_does() {
+    let text = "yes".to_string();
+    let t = Some(&text);
+    assert_eq!(shown_suggestion(t, false, false, false), Some(text.clone()));
+    for (a, q, r) in [(true, false, false), (false, true, false), (false, false, true)] {
+        assert_eq!(shown_suggestion(t, a, q, r), None);
+    }
+}
+
+#[test]
+fn questions_carry_their_explanations_and_stay_in_step_when_cut() {
+    let none = ProviderQuotas::default();
+    let ctx = RemoteSnapshotCtx::bare();
+    let item = |s: &Session, q: &PendingQuestion| {
+        let v: Value = serde_json::from_str(&line_for(s, Some(q), &none, &ctx)).unwrap();
+        v["active_session"]["pending_question"]["items"][0].clone()
+    };
+    let s = session("a");
+    let w = item(&s, &choices(3, 1));
+    assert_eq!(w["header"], "Auth");
+    assert_eq!(w["descriptions"], json!(["about 0", "about 1", "about 2"]));
+    assert_eq!(w["recommended"], 2);
+
+    // Over budget: 20 options at most, and the recommendation that was cut is dropped.
+    let mut big = session("a");
+    big.pending_approval = approval(&"c".repeat(REMOTE_SNAPSHOT_BUDGET));
+    let w = item(&big, &choices(30, 1));
+    assert_eq!(w["options"].as_array().unwrap().len(), 20);
+    assert_eq!(w["descriptions"].as_array().unwrap().len(), 20);
+    assert_eq!(w["recommended"], Value::Null);
+    // Further over: no options, so nothing that goes with them.
+    let w = item(&big, &choices(20, 60_000));
+    assert_eq!((&w["options"], &w["descriptions"], &w["recommended"]), (&json!([]), &json!([]), &Value::Null));
+}
+
+#[test]
+fn the_folder_dialog_option_is_not_offered_to_a_phone() {
+    use super::super::project_filter::{SWITCH_HEADER, SWITCH_OTHER};
+    let mut q = choices(2, 1);
+    q.items[0].header = SWITCH_HEADER.into();
+    q.items[0].options[1] = SWITCH_OTHER.into();
+    q.items[0].recommended = None;
+    let w = serde_json::to_value(question_wire(&q)).unwrap();
+    assert_eq!(w["items"][0]["options"], json!(["0o"]));
+    assert_eq!(w["items"][0]["descriptions"], json!(["about 0"]));
+}
+
+#[test]
+fn a_long_explanation_does_not_cost_needs_you_the_question() {
+    let mut q = choices(1, 1);
+    q.items[0].descriptions = vec!["d".repeat(NEEDS_YOU_QUESTION_CAP)];
+    let v = needs(&[session("q")], &[("q", q)]);
+    assert_eq!(v[0]["question"]["items"][0]["descriptions"], json!([]));
+    assert_eq!(v[0]["question"]["items"][0]["options"], json!(["0o"]));
+}
+
+#[test]
+fn only_an_idle_chat_goes_on_in_a_known_folder() {
+    let tmp = std::env::temp_dir().join(format!("mu-chat-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&tmp).unwrap();
+    let dir = tmp.to_string_lossy().into_owned();
+    let mut project = session("p");
+    project.working_dir = dir.clone();
+    let mut chat = session("c");
+    chat.working_dir = String::new();
+    chat.chat = true;
+    let all = vec![project.clone(), chat.clone()];
+    let ok = json!({"folder": dir});
+    assert_eq!(chat_to_project_check(&chat, false, &ok, &all), Ok(tmp.clone()));
+    let why = |s: &Session, running: bool, p: &Value| chat_to_project_check(s, running, p, &all).unwrap_err()["error"].clone();
+    assert_eq!(why(&project, false, &ok), "not_a_chat");
+    assert_eq!(why(&chat, true, &ok), "run_active");
+    for p in [json!({}), json!({"folder": ""}), json!({"folder": "C:/nowhere"}), json!({"folder": 1})] {
+        assert_eq!(why(&chat, false, &p), "folder_not_allowed", "{p}");
+    }
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn a_check_needs_a_folder_and_nothing_in_its_way() {
+    let ok = RunState { has_folder: true, ..RunState::default() };
+    assert_eq!(run_action_check("check", ok), Ok(()));
+    assert_eq!(run_action_check("check", RunState { running: true, ..ok }), Ok(()), "as on the desktop");
+    assert_eq!(run_action_check("check", RunState::default()), Err("no_folder"));
+    assert_eq!(run_action_check("check", RunState { checking: true, ..ok }), Err("busy"));
+    assert_eq!(run_action_check("check", RunState { fs_busy: true, ..ok }), Err("busy"));
 }

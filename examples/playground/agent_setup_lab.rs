@@ -316,7 +316,7 @@ impl Default for AgentSetupConfig {
             name: DEFAULT_SUBAGENT_NAME.to_string(),
             preset_id: None,
             job: DEFAULT_SUBAGENT_JOB.to_string(),
-            model: ModelSpec::sonnet(), // Claude Sonnet 5.5
+            model: ModelSpec::sonnet(), // Claude Sonnet 5.6
             is_custom_model: false,
             effort: EffortLevel::Medium, // Med
             ultracode: false,
@@ -4897,11 +4897,11 @@ mod tests {
         // Default chain: Orchestrator -> Researcher -> Worker with stable IDs 1, 2, 3.
         assert_eq!(state.chain[0].id, 1);
         assert_eq!(state.chain[0].config.name, "Orchestrator");
-        assert_eq!(state.chain[0].config.model.display_name, "Claude Opus 5.5");
+        assert_eq!(state.chain[0].config.model.display_name, "Claude Opus 5.6");
         assert_eq!(state.chain[0].config.model.provider, Provider::Anthropic);
         assert_eq!(
             short_model_chip_label(&state.chain[0].config.model),
-            "Opus 5.5"
+            "Opus 5.6"
         );
 
         assert_eq!(state.chain[1].id, 2);

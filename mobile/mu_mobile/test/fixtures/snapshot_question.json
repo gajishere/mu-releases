@@ -1,6 +1,7 @@
 {
   "active_session": {
     "actions": {
+      "check": false,
       "execute_plan": false,
       "retry": false,
       "review": false
@@ -8,6 +9,7 @@
     "active_workers": [],
     "activity": null,
     "branch": "main",
+    "check": null,
     "checklist": [],
     "context": {
       "cap": 1000000,
@@ -37,7 +39,7 @@
         "effort": "Med",
         "id": "t-1",
         "kind": "turn",
-        "model": "Claude Opus 5.5",
+        "model": "Claude Opus 5.6",
         "provider": "claude",
         "role": "Orchestrator",
         "streaming": true,
@@ -51,17 +53,18 @@
     "held": [],
     "id": "sess-question",
     "lead": null,
+    "mode": "build",
     "nodes": [
       {
         "effort": "High",
-        "model": "Claude Opus 5.5",
+        "model": "Claude Opus 5.6",
         "role": "Lead",
         "sandbox": "main",
         "trigger": "entry"
       },
       {
         "effort": "Med",
-        "model": "Claude Sonnet 5.5",
+        "model": "Claude Sonnet 5.6",
         "role": "Worker",
         "sandbox": "worktree",
         "trigger": "on delegate"
@@ -81,26 +84,34 @@
       "id": "q-1",
       "items": [
         {
+          "descriptions": [],
+          "header": "",
           "multi_select": false,
           "options": [
             "SQLite",
             "Postgres"
           ],
-          "question": "Which database?"
+          "question": "Which database?",
+          "recommended": null
         },
         {
+          "descriptions": [],
+          "header": "",
           "multi_select": true,
           "options": [
             "Migrations",
             "Seed data",
             "Backups"
           ],
-          "question": "Which extras should I add?"
+          "question": "Which extras should I add?",
+          "recommended": null
         }
       ]
     },
     "project": "demo",
     "queued": 0,
+    "side_tasks": [],
+    "suggestion": null,
     "title": "Pick a database",
     "truncated_older": false,
     "working_dir": "C:/repo/demo"
@@ -134,7 +145,13 @@
     "diffs",
     "held_queue",
     "run_actions",
-    "missed"
+    "missed",
+    "chat",
+    "modes",
+    "tasks",
+    "tool_details",
+    "media",
+    "check"
   ],
   "desktop_session_id": "sess-question",
   "needs_you": [],
@@ -152,7 +169,9 @@
     {
       "archived": false,
       "branch": "main",
+      "chat": false,
       "id": "sess-pinned",
+      "mode": "build",
       "needs_input": false,
       "pinned": true,
       "project": "demo",
@@ -164,7 +183,9 @@
     {
       "archived": false,
       "branch": "main",
+      "chat": false,
       "id": "sess-question",
+      "mode": "build",
       "needs_input": true,
       "pinned": false,
       "project": "demo",
@@ -176,7 +197,9 @@
     {
       "archived": true,
       "branch": "main",
+      "chat": false,
       "id": "sess-archived",
+      "mode": "build",
       "needs_input": false,
       "pinned": false,
       "project": "demo",

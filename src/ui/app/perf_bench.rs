@@ -252,7 +252,7 @@ fn make_turn(id: &str, body: String, tools: Vec<ToolCallEntry>, streaming: bool)
         id: id.to_string(),
         role: "Lead".into(),
         kind: AgentRoleKind::Lead,
-        model: ModelSpec::opus_5_5(),
+        model: ModelSpec::opus(),
         effort: EffortLevel::Medium,
         ultracode: false,
         worker_badge: None,

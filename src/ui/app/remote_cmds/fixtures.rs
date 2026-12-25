@@ -176,7 +176,7 @@ impl<'a> Turn<'a> {
             id,
             role: "Orchestrator",
             kind: AgentRoleKind::Lead,
-            model: ModelSpec::opus_5_5(),
+            model: ModelSpec::opus(),
             body: body.into(),
             streaming: false,
             thinking: false,
@@ -264,7 +264,7 @@ fn worker_row(id: &str, role: &str, status: WorkerRunStatus, with_activity: bool
         id: id.into(),
         index: 0,
         role: role.into(),
-        model_name: "Claude Sonnet 5.5".into(),
+        model_name: "Claude Sonnet 5.6".into(),
         provider: Provider::Anthropic,
         effort_label: "Med".into(),
         sandbox: "main".into(),
@@ -381,7 +381,7 @@ fn with_others(active: Session) -> Vec<Session> {
 fn lead_log(base: Instant) -> ActivityLog {
     let t = |ms: u64| base + Duration::from_millis(ms);
     let mut log = ActivityLog::new(base);
-    log.stage_started(0, "lead", "Orchestrator", "Claude Opus 5.5", Provider::Anthropic, t(0));
+    log.stage_started(0, "lead", "Orchestrator", "Claude Opus 5.6", Provider::Anthropic, t(0));
     log.text("lead", t(1_500));
     log
 }
@@ -469,14 +469,14 @@ fn running_scene() -> Scene<'static> {
     log.tool("lead", Some("c1"), "Read", "src/ui/settings.rs", t(2_200));
     log.tool_end("lead", "c1", t(2_600));
     log.tool("lead", Some("c2"), "Workers", "2 tasks", t(3_200));
-    log.worker_status("w1", "Coder", "Claude Sonnet 5.5", Provider::Anthropic, WorkerPhase::Running, t(3_300));
-    log.worker_status("w2", "Tester", "Claude Sonnet 5.5", Provider::Anthropic, WorkerPhase::Queued, t(3_300));
+    log.worker_status("w1", "Coder", "Claude Sonnet 5.6", Provider::Anthropic, WorkerPhase::Running, t(3_300));
+    log.worker_status("w2", "Tester", "Claude Sonnet 5.6", Provider::Anthropic, WorkerPhase::Queued, t(3_300));
     log.tool("w1", Some("c3"), "Edit", "src/ui/settings.rs", t(4_100));
     log.tool_end("w1", "c3", t(4_800));
-    log.worker_status("w2", "Tester", "Claude Sonnet 5.5", Provider::Anthropic, WorkerPhase::Running, t(4_900));
+    log.worker_status("w2", "Tester", "Claude Sonnet 5.6", Provider::Anthropic, WorkerPhase::Running, t(4_900));
     log.tool("w2", Some("c4"), "Bash", "cargo test", t(5_200));
     log.tool_end("w2", "c4", t(6_000));
-    log.worker_status("w2", "Tester", "Claude Sonnet 5.5", Provider::Anthropic, WorkerPhase::Failed, t(6_100));
+    log.worker_status("w2", "Tester", "Claude Sonnet 5.6", Provider::Anthropic, WorkerPhase::Failed, t(6_100));
     sc.log = Some(log);
     sc.attention = Attention {
         seq: 4,
@@ -709,6 +709,7 @@ fn fixture_replies() {
     let mut stage_sess = s.clone();
     let stage_ok = apply_stage_model(
         &mut stage_sess,
+        &ModelSpec::catalog(),
         false,
         &json!({"stage": 0, "model_id": "sonnet", "effort": "high"}),
     );
@@ -759,12 +760,12 @@ fn fixture_replies() {
         "worker_output_not_found": worker_output_reply(&s, "nope"),
         "entries_before_ok": entries_before_reply(&s, &json!({"id": "p-2", "limit": 40})),
         "entries_before_not_found": entries_before_reply(&s, &json!({"id": "nope"})),
-        "models": models_reply(),
+        "models": models_reply(&ModelSpec::catalog()),
         "set_stage_model_ok": stage_ok,
-        "set_stage_model_run_active": apply_stage_model(&mut stage_sess, true, &json!({"stage": 0, "model_id": "sonnet", "effort": "low"})),
-        "set_stage_model_unknown_model": apply_stage_model(&mut stage_sess, false, &json!({"stage": 0, "model_id": "nope", "effort": "low"})),
-        "set_stage_model_unknown_effort": apply_stage_model(&mut stage_sess, false, &json!({"stage": 0, "model_id": "sonnet", "effort": "nope"})),
-        "set_stage_model_stage_not_found": apply_stage_model(&mut stage_sess, false, &json!({"stage": 99, "model_id": "sonnet", "effort": "low"})),
+        "set_stage_model_run_active": apply_stage_model(&mut stage_sess, &ModelSpec::catalog(), true, &json!({"stage": 0, "model_id": "sonnet", "effort": "low"})),
+        "set_stage_model_unknown_model": apply_stage_model(&mut stage_sess, &ModelSpec::catalog(), false, &json!({"stage": 0, "model_id": "nope", "effort": "low"})),
+        "set_stage_model_unknown_effort": apply_stage_model(&mut stage_sess, &ModelSpec::catalog(), false, &json!({"stage": 0, "model_id": "sonnet", "effort": "nope"})),
+        "set_stage_model_stage_not_found": apply_stage_model(&mut stage_sess, &ModelSpec::catalog(), false, &json!({"stage": 99, "model_id": "sonnet", "effort": "low"})),
     });
     let mut replies = replies;
     fix_times(&mut replies);

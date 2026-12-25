@@ -5,7 +5,7 @@ use std::path::Path;
 use super::*;
 use crate::config::HarnessEngine;
 
-const RELEASE_API: &str = "https://api.github.com/repos/gajishere/mu-releases/releases/latest";
+const RELEASE_API: &str = "https://api.github.com/repos/gajishere/mu/releases/latest";
 /// Where release files may come from: the repo's name now, and `mu` once it is renamed.
 const DOWNLOADS: [&str; 2] = ["https://github.com/gajishere/mu-releases/releases/download/", "https://github.com/gajishere/mu/releases/download/"];
 const ONE_DAY_SECS: u64 = 24 * 60 * 60;
@@ -38,7 +38,7 @@ pub(super) fn parse_release(json: &str) -> Option<(String, String)> {
     let url = v
         .get("html_url")
         .and_then(|u| u.as_str())
-        .unwrap_or("https://github.com/gajishere/mu-releases/releases/latest")
+        .unwrap_or("https://github.com/gajishere/mu/releases/latest")
         .to_string();
     Some((tag, url))
 }

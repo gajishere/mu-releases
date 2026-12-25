@@ -190,7 +190,7 @@ fn main() {
                 KeyBinding::new("ctrl-shift-f", ToggleFocus, None),
                 KeyBinding::new("ctrl-d", ToggleDiff, None),
                 KeyBinding::new("ctrl-j", ToggleTerminal, None),
-                KeyBinding::new("ctrl-l", ToggleLiveView, None),
+                KeyBinding::new("ctrl-shift-l", ToggleLiveView, None),
                 KeyBinding::new("ctrl-e", ToggleFiles, None),
                 KeyBinding::new("ctrl-shift-m", ToggleVoice, None),
                 KeyBinding::new("ctrl-shift-v", PasteImage, None),

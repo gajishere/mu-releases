@@ -130,7 +130,7 @@ void main() {
     await act('Archive');
     expect(rig.fake.sentOf('archive_session').single.params['archived'], true);
     await act('Rename');
-    await t.enterText(find.byType(TextField), 'New name');
+    await t.enterText(find.byType(TextField).last, 'New name');
     await t.tap(find.widgetWithText(MuButton, 'Rename'));
     await settle(t);
     expect(rig.fake.sentOf('rename_session').single.params['title'], 'New name');

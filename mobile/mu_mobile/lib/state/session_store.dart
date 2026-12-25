@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 
@@ -19,16 +20,21 @@ class SessionHeader extends MuModel {
     this.planMode = false,
     this.bypass = false,
     this.queued = 0,
+    this.mode = 'build',
   });
   static const SessionHeader none = SessionHeader();
 
   final String id, title, project, branch;
+
+  /// `build|plan|research|chat`; an older desktop only tells Plan from the rest.
+  final String mode;
+  bool get chat => mode == 'chat';
   final bool running, reviewing, stoppedByUser, planMode, bypass;
   final int queued;
 
   @override
   List<Object?> get props =>
-      [id, title, project, branch, running, reviewing, stoppedByUser, planMode, bypass, queued];
+      [id, title, project, branch, running, reviewing, stoppedByUser, planMode, bypass, queued, mode];
 }
 
 class ModelOption extends MuModel {
@@ -106,6 +112,9 @@ class SessionStore {
   final ValueNotifier<List<NeedsYou>> _needsYou = ValueNotifier(const []);
   final ValueNotifier<List<HeldMessage>> _held = ValueNotifier(const []);
   final ValueNotifier<RunActions> _actions = ValueNotifier(RunActions.none);
+  final ValueNotifier<String> _suggestion = ValueNotifier('');
+  final ValueNotifier<List<SideTask>> _sideTasks = ValueNotifier(const []);
+  final ValueNotifier<CheckInfo?> _check = ValueNotifier(null);
 
   /// The whole snapshot. Changes on every tick: prefer the specific listenables below.
   ValueListenable<MuSnapshot> get snapshot => _snapshot;
@@ -141,6 +150,11 @@ class SessionStore {
   ValueListenable<List<NeedsYou>> get needsYou => _needsYou;
   ValueListenable<List<HeldMessage>> get held => _held;
   ValueListenable<RunActions> get actions => _actions;
+
+  /// A likely next message, offered above the message box.
+  ValueListenable<String> get suggestion => _suggestion;
+  ValueListenable<List<SideTask>> get sideTasks => _sideTasks;
+  ValueListenable<CheckInfo?> get check => _check;
 
   MuSnapshot get current => _snapshot.value;
   String get sessionId => _activeId.value;
@@ -235,6 +249,7 @@ class SessionStore {
       planMode: next.planMode,
       bypass: next.bypass,
       queued: active?.queued ?? 0,
+      mode: switch (active?.mode ?? '') { '' => next.planMode ? 'plan' : 'build', final m => m },
     );
     final live = active?.entries ?? const <MuEntry>[];
     _entries.value = _merged(live);
@@ -253,6 +268,9 @@ class SessionStore {
     _hasOlder.value = _computeHasOlder(live, active?.truncatedOlder ?? false);
     _held.value = active?.held ?? const [];
     _actions.value = active?.actions ?? RunActions.none;
+    _suggestion.value = active?.suggestion ?? '';
+    _sideTasks.value = active?.sideTasks ?? const [];
+    _check.value = active?.check;
     final listed = next.caps.needsYou ? next.needsYou : const <NeedsYou>[];
     _needsYou.value = [
             ...listed,
@@ -423,6 +441,39 @@ class SessionStore {
     return r;
   }
 
+  /// Creates a chat (cap `chat`) and shows it.
+  Future<Reply> newChat() async {
+    final r = await send(MuCommand.newChat());
+    if (r.ok) _viewing = asStr(r.data['session_id'], sessionId);
+    return r;
+  }
+
+  Future<Reply> chatToProject(String id, String folder) => send(MuCommand.chatToProject(id, folder));
+  Future<Reply> setMode(String mode, {String? sessionId}) =>
+      send(MuCommand.setMode(mode, sessionId: sessionId ?? this.sessionId));
+  Future<Reply> startTask(String taskId) => send(MuCommand.startTask(taskId, sessionId: sessionId));
+  Future<Reply> dismissTask(String taskId) => send(MuCommand.dismissTask(taskId, sessionId: sessionId));
+  Future<Reply> toolDetails(String toolId, {String? sessionId}) =>
+      send(MuCommand.toolDetails(toolId, sessionId: sessionId ?? this.sessionId));
+
+  /// Pictures already fetched, newest last. Only a few: they are up to 1600 px wide.
+  final Map<String, Future<Uint8List?>> _media = {};
+
+  /// A picture shown in the open session; null when the desktop does not hand it out.
+  Future<Uint8List?> media(String src) {
+    final sid = sessionId, key = '$sid|$src';
+    final known = _media.remove(key);
+    if (known != null) return _media[key] = known;
+    if (_media.length >= 24) _media.remove(_media.keys.first);
+    return _media[key] = () async {
+      final r = await send(MuCommand.media(src, sessionId: sid), timeout: const Duration(seconds: 40));
+      if (r.ok) return base64Decode(asStr(r.data['base64']));
+      // A lost link is not an answer: ask again next time.
+      if (r.isAmbiguousFailure || r.isDisconnected) unawaited(_media.remove(key));
+      return null;
+    }();
+  }
+
   Future<List<MuFolder>?> folders() async {
     final r = await send(MuCommand.folders());
     return r.ok ? [for (final f in mapsOf(r.data['folders'])) MuFolder.parse(f)] : null;
@@ -451,7 +502,7 @@ class SessionStore {
   Future<ModelCatalog?> loadModels({bool force = false}) async {
     if (!force && _catalog.value != null) return _catalog.value;
     final r = await send(MuCommand.models());
-    if (!r.ok || _disposed) return null;
+    if (!r.ok || _disposed) return _disposed ? null : _catalog.value;
     return _catalog.value = ModelCatalog.parse(r.data);
   }
 
@@ -493,6 +544,7 @@ class SessionStore {
   void reset() {
     if (_disposed) return;
     _drafts.clear();
+    _media.clear();
     _viewing = '';
     _reView = _holdView = false;
     _loaded = const [];
@@ -512,6 +564,7 @@ class SessionStore {
       _snapshot, _caps, _sessions, _activeId, _header, _entries, _checklist, _workers, _delegated,
       _approval, _question, _nodes, _lead, _context, _activity, _diff, _quotas, _attention,
       _hasOlder, _loadingOlder, _unsupported, _catalog, _needsYou, _held, _actions,
+      _suggestion, _sideTasks, _check,
     ]) {
       n.dispose();
     }

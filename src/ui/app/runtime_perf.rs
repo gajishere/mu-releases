@@ -17,7 +17,8 @@ use crate::quota::ProviderQuotas;
 
 use crate::remote::{REMOTE_CAPS, REMOTE_PROTO};
 
-use super::remote_wire::{ActionsWire, AttentionEvent, HeldWire, 
+use super::project_filter::{SWITCH_HEADER, SWITCH_OTHER};
+use super::remote_wire::{CheckWire, ActionsWire, AttentionEvent, HeldWire, 
     ActivityWire, Attention, ContextWire, DelegatedWire, DiffWire, LeadWire, REMOTE_BODY_CAP,
     REMOTE_COMMAND_CAP, REMOTE_SESSIONS_CAP, REMOTE_SNAPSHOT_BUDGET, RemoteSnapshotCtx,
     WorkerActivityWire, build_activity, build_context, build_delegated, build_diff, build_lead,
@@ -419,7 +420,7 @@ pub(super) fn is_readonly_remote_command(ev: &AgentEvent) -> bool {
     matches!(
         ev,
         AgentEvent::RemoteCommand { action, .. }
-            if ["state", "upload_file", "view_session", "folders", "diff_files", "diff_file"]
+            if ["state", "upload_file", "view_session", "folders", "diff_files", "diff_file", "tool_details", "media"]
                 .iter()
                 .any(|a| action.trim().eq_ignore_ascii_case(a))
     )
@@ -985,6 +986,21 @@ struct SessionSummaryWire<'a> {
     pinned: bool,
     archived: bool,
     needs_input: bool,
+    chat: bool,
+    mode: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    parent_id: Option<&'a str>,
+}
+
+/// A session mode as the phone knows it.
+pub(super) fn mode_str(mode: crate::model::SessionMode) -> &'static str {
+    use crate::model::SessionMode;
+    match mode {
+        SessionMode::Build => "build",
+        SessionMode::Plan => "plan",
+        SessionMode::Research => "research",
+        SessionMode::Chat => "chat",
+    }
 }
 
 fn session_status_label(s: &Session, running: bool) -> &'static str {
@@ -1002,6 +1018,19 @@ fn session_status_label(s: &Session, running: bool) -> &'static str {
 pub(super) struct ToolWire<'a> {
     verb: &'a str,
     target: &'a str,
+    id: &'a str,
+    added: usize,
+    removed: usize,
+    /// `tool_details` has output or input to show.
+    details: bool,
+}
+
+/// The pictures among `paths` (the phone fetches each with `media{src}`).
+fn picture_paths(paths: impl IntoIterator<Item = String>) -> Vec<String> {
+    paths
+        .into_iter()
+        .filter(|p| crate::media::kind_of(std::path::Path::new(p)) == Some(crate::media::Kind::Picture))
+        .collect()
 }
 
 #[derive(Serialize)]
@@ -1013,6 +1042,8 @@ pub(super) enum EntryWire<'a> {
         time: String,
         badge: &'a Option<String>,
         id: &'a str,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        media: Vec<String>,
     },
     #[serde(rename = "turn")]
     Turn {
@@ -1035,7 +1066,12 @@ pub(super) enum EntryWire<'a> {
         tokens_per_sec: Option<f32>,
     },
     #[serde(rename = "note")]
-    Note { text: &'a str, is_error: bool },
+    Note {
+        text: &'a str,
+        is_error: bool,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        media: Vec<String>,
+    },
 }
 
 /// One transcript entry in its wire shape (shared by the snapshot and `entries_before`).
@@ -1055,6 +1091,7 @@ pub(super) fn entry_wire(e: &FlightEntry) -> EntryWire<'_> {
             time: timestamp.format("%H:%M").to_string(),
             badge,
             id,
+            media: picture_paths(crate::media::prompt_media(text).1.into_iter().map(|m| m.1)),
         },
         FlightEntry::AgentTurn {
             id,
@@ -1102,6 +1139,10 @@ pub(super) fn entry_wire(e: &FlightEntry) -> EntryWire<'_> {
                     .map(|t| ToolWire {
                         verb: head_str(&t.verb, TOOL_VERB_MAX),
                         target: head_str(&t.target, TOOL_TARGET_MAX),
+                        id: head_str(&t.id, 256),
+                        added: t.added,
+                        removed: t.removed,
+                        details: !t.lines.is_empty(),
                     })
                     .collect(),
                 body_truncated: body_len > REMOTE_BODY_CAP,
@@ -1112,6 +1153,10 @@ pub(super) fn entry_wire(e: &FlightEntry) -> EntryWire<'_> {
         FlightEntry::SystemNote { text, is_error } => EntryWire::Note {
             text: head_str(crate::media::plain_note(text), REMOTE_BODY_CAP),
             is_error: *is_error,
+            media: match crate::media::parse_note(text) {
+                Some((files, _)) if !is_error => picture_paths(files),
+                _ => Vec::new(),
+            },
         },
     }
 }
@@ -1146,6 +1191,19 @@ pub(super) struct PendingQuestionItemWire<'a> {
     question: &'a str,
     options: &'a [String],
     multi_select: bool,
+    header: &'a str,
+    /// Parallel to `options`; may be empty.
+    descriptions: &'a [String],
+    recommended: Option<usize>,
+}
+
+impl PendingQuestionItemWire<'_> {
+    /// At most `n` options, with their descriptions and the recommendation still in step.
+    fn keep_options(&mut self, n: usize) {
+        self.options = &self.options[..self.options.len().min(n)];
+        self.descriptions = &self.descriptions[..self.descriptions.len().min(n)];
+        self.recommended = self.recommended.filter(|&i| i < self.options.len());
+    }
 }
 
 #[derive(Serialize)]
@@ -1155,6 +1213,22 @@ pub(super) struct PendingQuestionWire<'a> {
     items: Vec<PendingQuestionItemWire<'a>>,
 }
 
+impl PendingQuestionWire<'_> {
+    pub(super) fn drop_descriptions(&mut self) {
+        for it in &mut self.items {
+            it.descriptions = &[];
+        }
+    }
+}
+
+/// A side task waiting on its card (its prompt stays on the desktop).
+#[derive(Serialize)]
+struct SideTaskWire<'a> {
+    id: &'a str,
+    title: &'a str,
+    why: &'a str,
+}
+
 pub(super) fn question_wire(pq: &PendingQuestion) -> PendingQuestionWire<'_> {
     PendingQuestionWire {
         id: &pq.id,
@@ -1162,10 +1236,21 @@ pub(super) fn question_wire(pq: &PendingQuestion) -> PendingQuestionWire<'_> {
         items: pq
             .items
             .iter()
-            .map(|it: &QuestionPromptItem| PendingQuestionItemWire {
-                question: &it.question,
-                options: &it.options,
-                multi_select: it.multi_select,
+            .map(|it: &QuestionPromptItem| {
+                let mut wire = PendingQuestionItemWire {
+                    question: &it.question,
+                    options: &it.options,
+                    multi_select: it.multi_select,
+                    header: &it.header,
+                    descriptions: &it.descriptions,
+                    recommended: it.recommended,
+                };
+                // "Choose another folder…" opens a dialog on the desktop, so a phone is not
+                // offered it. Answers go by text, so the rest still match.
+                if it.header == SWITCH_HEADER && it.options.last().is_some_and(|o| o == SWITCH_OTHER) {
+                    wire.keep_options(it.options.len() - 1);
+                }
+                wire
             })
             .collect(),
     }
@@ -1194,6 +1279,10 @@ struct ActiveSessionWire<'a> {
     truncated_older: bool,
     held: &'a [HeldWire],
     actions: ActionsWire,
+    mode: &'static str,
+    suggestion: Option<&'a str>,
+    side_tasks: Vec<SideTaskWire<'a>>,
+    check: Option<&'a CheckWire>,
 }
 
 #[derive(Serialize)]
@@ -1219,6 +1308,18 @@ struct QuotasWire<'a> {
     /// Left out until a Grok account is connected.
     #[serde(skip_serializing_if = "Option::is_none")]
     grok: Option<ProviderQuotaWire<'a>>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pace: Vec<PaceWire>,
+}
+
+/// A limit that runs out before it resets. `reset` must stay before `runs_out`: `split_countdowns`
+/// treats everything from `"reset":` to the closing brace as text that must not cause a push.
+#[derive(Serialize)]
+struct PaceWire {
+    name: &'static str,
+    limit: &'static str,
+    reset: String,
+    runs_out: String,
 }
 
 /// Serializes the remote control state snapshot directly to a JSON string in a single pass
@@ -1301,6 +1402,9 @@ pub(super) fn serialize_remote_state_snapshot_json_ctx(
                     pinned: s.pinned,
                     archived: s.archived,
                     needs_input: (ctx.question_of)(&s.id).is_some(),
+                    chat: s.chat,
+                    mode: mode_str(s.mode()),
+                    parent_id: s.parent_id.as_deref(),
                 }
             })
             .collect();
@@ -1379,7 +1483,31 @@ pub(super) fn serialize_remote_state_snapshot_json_ctx(
         truncated_older: false,
         held: ctx.held,
         actions: ctx.actions,
+        mode: mode_str(active.mode()),
+        suggestion: ctx.suggestion,
+        side_tasks: active
+            .side_tasks
+            .iter()
+            .map(|t| SideTaskWire { id: &t.id, title: &t.title, why: &t.why })
+            .collect(),
+        check: ctx.check,
     };
+
+    // The same alerts the usage card shows (see `render_usage_limits_card`).
+    let now = chrono::Local::now();
+    let pace = [
+        (Provider::Anthropic, "Claude"),
+        (Provider::OpenAI, "Codex"),
+        (Provider::Google, "Gemini"),
+        (Provider::XAi, "Grok"),
+    ]
+    .into_iter()
+    .filter(|(p, _)| !(gemini_on_ultra && *p == Provider::Google))
+    .filter_map(|(p, name)| {
+        let a = quotas.get(p)?.pace_alert(now)?;
+        Some(PaceWire { name, limit: a.limit, reset: a.resets, runs_out: a.runs_out })
+    })
+    .collect();
 
     let map_quota = |p: Provider| -> Option<ProviderQuotaWire<'_>> {
         quotas.get(p).map(|q| ProviderQuotaWire {
@@ -1407,6 +1535,7 @@ pub(super) fn serialize_remote_state_snapshot_json_ctx(
             map_quota(Provider::Google)
         },
         grok: map_quota(Provider::XAi),
+        pace,
     };
 
     let active_sid_json = serde_json::to_string(active_sid).unwrap_or_else(|_| "\"\"".into());
@@ -1466,7 +1595,7 @@ pub(super) fn serialize_remote_state_snapshot_json_ctx(
                 q.items.truncate(16);
                 for it in &mut q.items {
                     it.question = head_str(it.question, SQUEEZE_TEXT_MAX);
-                    it.options = &it.options[..it.options.len().min(20)];
+                    it.keep_options(20);
                 }
             }
             active_session.checklist = &active_session.checklist[..active_session.checklist.len().min(100)];
@@ -1481,9 +1610,12 @@ pub(super) fn serialize_remote_state_snapshot_json_ctx(
             active_session.checklist = &[];
             active_session.nodes.clear();
             active_session.diff = build_diff(&[]);
+            active_session.side_tasks.clear();
+            active_session.suggestion = None;
+            active_session.check = None;
             if let Some(q) = active_session.pending_question.as_mut() {
                 for it in &mut q.items {
-                    it.options = &[];
+                    it.keep_options(0);
                 }
             }
         }
@@ -1808,7 +1940,7 @@ mod tests {
             id: id.to_string(),
             role: "Lead".into(),
             kind: AgentRoleKind::Lead,
-            model: ModelSpec::opus_5_5(),
+            model: ModelSpec::opus(),
             effort: EffortLevel::Medium,
             ultracode: false,
             worker_badge: None,
@@ -1865,7 +1997,7 @@ mod tests {
         }
         for s in o["sessions"].as_array_mut().unwrap() {
             let m = s.as_object_mut().unwrap();
-            for k in ["status", "pinned", "archived", "needs_input"] {
+            for k in ["status", "pinned", "archived", "needs_input", "chat", "mode"] {
                 m.remove(k);
             }
         }
@@ -1880,11 +2012,21 @@ mod tests {
             "truncated_older",
             "held",
             "actions",
+            "mode",
+            "suggestion",
+            "side_tasks",
+            "check",
         ] {
             a.remove(k);
         }
         if let Some(q) = a["pending_question"].as_object_mut() {
             q.remove("id");
+            for it in q["items"].as_array_mut().unwrap() {
+                let m = it.as_object_mut().unwrap();
+                for k in ["header", "descriptions", "recommended"] {
+                    m.remove(k);
+                }
+            }
         }
         for w in a["active_workers"].as_array_mut().unwrap() {
             let m = w.as_object_mut().unwrap();
@@ -1902,6 +2044,12 @@ mod tests {
             };
             for k in drop {
                 m.remove(*k);
+            }
+            for t in m.get_mut("tools").and_then(|t| t.as_array_mut()).into_iter().flatten() {
+                let t = t.as_object_mut().unwrap();
+                for k in ["id", "added", "removed", "details"] {
+                    t.remove(k);
+                }
             }
         }
     }

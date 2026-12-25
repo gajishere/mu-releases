@@ -210,7 +210,8 @@ impl MuApp {
                 if !text("model").is_empty() {
                     let effort = self.session_by_id(&id).and_then(|s| s.nodes.first()).map(|n| n.effort.cli_value()).unwrap_or("high");
                     let params = json!({"stage": 0, "model_id": text("model"), "effort": effort});
-                    let done = self.session_by_id_mut(&id).map(|s| remote_cmds::apply_stage_model(s, false, &params));
+                    let catalog = self.provider_catalog.models.clone();
+                    let done = self.session_by_id_mut(&id).map(|s| remote_cmds::apply_stage_model(s, &catalog, false, &params));
                     if done.is_none_or(|v| v["ok"] != true) {
                         return json!({"error": format!("mu doesn't know the model {}.", text("model"))});
                     }

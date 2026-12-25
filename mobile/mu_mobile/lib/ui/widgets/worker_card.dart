@@ -2,6 +2,7 @@ import '../../protocol/protocol.dart';
 import '../format.dart';
 import '../markdown/markdown_view.dart';
 import '../material.dart';
+import '../motion.dart';
 import '../screens/worker_output_screen.dart';
 import '../squad_logic.dart';
 import '../theme.dart';
@@ -260,7 +261,7 @@ class _WorkerCardState extends State<WorkerCard> {
                 ),
               ),
             ),
-            AnimatedSize(
+            MuSize(
               duration: MuMotion.d(context, MuMotion.base),
               curve: MuMotion.out,
               alignment: Alignment.topCenter,

@@ -56,9 +56,10 @@ class _PressableState extends State<Pressable> {
   Widget build(BuildContext context) {
     final r = BorderRadius.circular(widget.radius);
     final visual = AnimatedScale(
-      scale: _down ? 0.965 : 1,
-      duration: MuMotion.d(context, _down ? const Duration(milliseconds: 70) : const Duration(milliseconds: 220)),
-      curve: _down ? Curves.easeOut : MuMotion.spring,
+      // A full-width row only lights up; a button also gives a little.
+      scale: _down && widget.radius > 0 ? 0.965 : 1,
+      duration: MuMotion.d(context, _down ? const Duration(milliseconds: 60) : MuMotion.base),
+      curve: MuMotion.out,
       child: Stack(
         children: [
           widget.child,
@@ -66,7 +67,8 @@ class _PressableState extends State<Pressable> {
             child: IgnorePointer(
               child: AnimatedOpacity(
                 opacity: _down ? 1 : 0,
-                duration: MuMotion.d(context, MuMotion.fast),
+                // On at once, off softly.
+                duration: _down ? Duration.zero : MuMotion.d(context, MuMotion.base),
                 child: DecoratedBox(decoration: BoxDecoration(color: MuColors.press, borderRadius: r)),
               ),
             ),

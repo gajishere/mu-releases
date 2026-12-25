@@ -4,16 +4,21 @@ use super::*;
 use crate::ui::motion::ease_out_ui;
 use std::time::Instant;
 
+/// Turns a blank session without a folder into a chat: one node, the Assistant.
+pub(super) fn make_chat(sess: &mut Session) {
+    sess.chat = true;
+    sess.nodes.truncate(1);
+    for n in &mut sess.nodes {
+        n.role = "Assistant".into();
+        n.ultracode = false;
+    }
+}
+
 impl MuApp {
     pub(super) fn new_chat(&mut self, cx: &mut Context<Self>) -> String {
         self.create_session_with_folder(None, cx);
         let sess = &mut self.sessions[0];
-        sess.chat = true;
-        sess.nodes.truncate(1);
-        for n in &mut sess.nodes {
-            n.role = "Assistant".into();
-            n.ultracode = false;
-        }
+        make_chat(sess);
         let sid = sess.id.clone();
         self.persist_session(&sid, cx);
         cx.notify();

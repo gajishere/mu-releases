@@ -677,6 +677,7 @@ impl MuApp {
             h.bool(s.chat);
             h.bool(s.pending_approval.is_some());
             h.bool(self.pending_questions.contains_key(&s.id));
+            h.bool(self.finished.has(&s.id));
             h.bool(s.children_folded);
             h.str(s.parent_id.as_deref().unwrap_or_default());
             h.usize(s.entries.len());

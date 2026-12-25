@@ -40,7 +40,7 @@ void main() {
     await rig.connect(t, fixture('snapshot_running'));
     unawaited(ModelsScreen.open(t.element(find.byType(TabBar))));
     await settle(t);
-    final row = find.text('Claude Sonnet 5.5');
+    final row = find.text('Claude Sonnet 5.6');
     await t.scrollUntilVisible(row, 200, scrollable: find.byType(Scrollable).last);
     await t.ensureVisible(row);
     await settle(t);

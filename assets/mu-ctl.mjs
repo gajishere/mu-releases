@@ -43,6 +43,8 @@
  *   suggest_task         '{"title":"Speed up search","why":"It reads every file twice","prompt":"full instructions"}'
  *                                               (a separate job for a session of its own: the user gets a card, and Start
  *                                               runs it in the same folder, listed under this session; nothing starts by itself)
+ *   switch_folder        '{"folder":"C:/full/path"}'  (asks the user, with a card once the turn ends, to move this session there;
+ *                                               if they accept, the agent is started again in that folder)
  *   suggest_reply        '{"text":"Yes, build both"}'   (Tab-to-accept reply in Mu's empty composer)
  *   update_checklist     '{"steps":[{"title":"Inspect auth flow","status":"done"},{"title":"Fix token refresh","status":"in_progress"}]}'
  */

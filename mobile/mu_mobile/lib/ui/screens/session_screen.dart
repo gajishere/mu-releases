@@ -4,6 +4,7 @@ import '../../state/session_store.dart';
 import '../core_scope.dart';
 import '../errors.dart';
 import '../material.dart';
+import '../motion.dart';
 import '../squad_logic.dart';
 import '../theme.dart';
 import '../ui_clock.dart';
@@ -11,7 +12,9 @@ import '../widgets/bypass_strip.dart';
 import '../widgets/common.dart';
 import '../widgets/connection_banner.dart';
 import '../widgets/lead_status.dart';
+import '../widgets/pressable.dart';
 import '../widgets/session_actions.dart';
+import '../widgets/session_drawer.dart';
 import '../widgets/session_menu.dart';
 import '../widgets/tab_gate.dart';
 import 'changes_screen.dart';
@@ -24,8 +27,12 @@ class SessionScreen extends StatefulWidget {
   const SessionScreen({super.key, required this.sessionId});
   final String sessionId;
 
-  static Future<void> open(BuildContext context, String sessionId) => Navigator.of(context)
-      .push(MaterialPageRoute<void>(builder: (_) => SessionScreen(sessionId: sessionId)));
+  static Route<void> _route(String id) => MaterialPageRoute<void>(builder: (_) => SessionScreen(sessionId: id));
+
+  static Future<void> open(BuildContext context, String sessionId) => Navigator.of(context).push(_route(sessionId));
+
+  /// Puts another session in this one's place: Back still leads home.
+  static Future<void> swap(BuildContext context, String sessionId) => Navigator.of(context).pushReplacement(_route(sessionId));
 
   @override
   State<SessionScreen> createState() => _SessionScreenState();
@@ -39,11 +46,15 @@ class _SessionScreenState extends State<SessionScreen> with SingleTickerProvider
   final ValueNotifier<int> _tab = ValueNotifier(ShellScope.chat);
   final Set<int> _visited = {ShellScope.chat};
   bool _opening = false, _reached = false;
+
+  /// The latest session screen: the one it replaces is still fading out.
+  static _SessionScreenState? _shown;
   String? _error;
 
   @override
   void initState() {
     super.initState();
+    _shown = this;
     _tabs.addListener(() => _tab.value = _tabs.index);
     _tab.addListener(_onTab);
     _core.connection.addListener(_onConnection);
@@ -56,7 +67,7 @@ class _SessionScreenState extends State<SessionScreen> with SingleTickerProvider
     _tabs.dispose();
     _tab.dispose();
     _clock.dispose();
-    MuSnackAnchor.onChat = false;
+    if (identical(_shown, this)) MuSnackAnchor.onChat = false;
     super.dispose();
   }
 
@@ -89,7 +100,8 @@ class _SessionScreenState extends State<SessionScreen> with SingleTickerProvider
     final here = _store.activeId.value == widget.sessionId;
     if (here) _reached = true;
     // An older desktop has one session on screen and the phone follows it.
-    return here || (_reached && !_store.caps.value.anySession);
+    // One that is being left must not flash "another phone" on its way out.
+    return here || (_reached && (!_store.caps.value.anySession || !identical(_shown, this)));
   }
 
   @override
@@ -104,12 +116,17 @@ class _SessionScreenState extends State<SessionScreen> with SingleTickerProvider
         onPopInvokedWithResult: (didPop, _) {
           if (!didPop) _tab.value = ShellScope.chat;
         },
-        child: Scaffold(
+        child: MuDrawer(
+          drawer: (context) => SessionDrawer(current: widget.sessionId),
+          child: Scaffold(
           backgroundColor: MuColors.bg0,
           // The keyboard slides over it.
           bottomNavigationBar: ListenableBuilder(
-            listenable: Listenable.merge([_store.activeId, _store.caps]),
-            builder: (context, _) => _ready ? _Dock(tabs: _tabs, store: _store) : const SizedBox.shrink(),
+            listenable: Listenable.merge([_store.activeId, _store.caps, _store.header]),
+            // A chat has no workers and no changes, so nothing to switch between.
+            builder: (context, _) => _ready && !_store.header.value.chat
+                ? _Dock(tabs: _tabs, store: _store)
+                : SizedBox(height: MediaQuery.viewPaddingOf(context).bottom),
           ),
           body: SafeArea(
             bottom: false,
@@ -129,24 +146,21 @@ class _SessionScreenState extends State<SessionScreen> with SingleTickerProvider
             ),
           ),
         ),
+        ),
       ),
     );
   }
 
-  Widget _pages() => Stack(
-        children: [
+  Widget _pages() => MuTabStack(
+        index: _tab.value,
+        pages: [
           for (final (i, page) in const [(0, ChatScreen()), (1, SquadScreen()), (2, ChangesScreen())])
-            if (_visited.contains(i))
-              Positioned.fill(
-                key: ValueKey('tab$i'),
-                child: Offstage(
-                  offstage: i != _tab.value,
-                  child: TickerMode(
+            _visited.contains(i)
+                ? TickerMode(
                     enabled: i == _tab.value,
                     child: TabActive(active: i == _tab.value, child: page),
-                  ),
-                ),
-              ),
+                  )
+                : null,
         ],
       );
 
@@ -201,6 +215,7 @@ class _Header extends StatelessWidget {
           constraints: const BoxConstraints(minHeight: 56),
           child: Row(
             children: [
+              const SizedBox(width: MuSpace.x1),
               Stack(
                 clipBehavior: Clip.none,
                 children: [
@@ -208,6 +223,7 @@ class _Header extends StatelessWidget {
                     icon: Icons.arrow_back_rounded,
                     label: others > 0 ? 'Back to sessions, $others waiting for you' : 'Back to sessions',
                     color: MuColors.ink1,
+                    filled: true,
                     // Straight home, whichever tab is open.
                     onPressed: () => Navigator.of(context).pop(),
                   ),
@@ -217,25 +233,47 @@ class _Header extends StatelessWidget {
               ),
               const SizedBox(width: MuSpace.x1),
               Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Semantics(
-                      header: true,
-                      child: Text(title.isEmpty ? 'Untitled session' : title, style: MuText.headline, maxLines: 1, overflow: TextOverflow.ellipsis),
+                child: Pressable(
+                  radius: MuRadius.sm,
+                  semanticLabel: '${title.isEmpty ? 'Untitled session' : title}. Switch session',
+                  onTap: () => MuDrawer.of(context)?.open(),
+                  child: SizedBox(
+                    width: double.infinity,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Row(
+                          children: [
+                            Flexible(
+                              child: AnimatedSwitcher(
+                                duration: MuMotion.d(context, MuMotion.base),
+                                layoutBuilder: (now, before) => Stack(alignment: Alignment.centerLeft, children: [...before, if (now != null) now]),
+                                child: Text(title.isEmpty ? 'Untitled session' : title,
+                                    key: ValueKey(title), style: MuText.headline, maxLines: 1, overflow: TextOverflow.ellipsis),
+                              ),
+                            ),
+                            Icon(Icons.unfold_more_rounded, size: 16, color: MuColors.ink3),
+                          ],
+                        ),
+                        const SizedBox(height: 2),
+                        if (ready) const SessionStatusLine() else Text(summary?.project ?? '', style: MuText.caption),
+                      ],
                     ),
-                    const SizedBox(height: 2),
-                    if (ready) const SessionStatusLine() else Text(summary?.project ?? '', style: MuText.caption),
-                  ],
+                  ),
                 ),
               ),
               if (ready)
-                MuIconButton(
-                  icon: Icons.more_vert_rounded,
-                  label: 'Session menu',
-                  onPressed: () => showSessionMenu(context, summary),
+                Builder(
+                  builder: (anchor) => MuIconButton(
+                    icon: Icons.more_vert_rounded,
+                    label: 'Session menu',
+                    filled: true,
+                    color: MuColors.ink1,
+                    onPressed: () => showSessionMenu(context, anchor, summary),
+                  ),
                 ),
+              const SizedBox(width: MuSpace.x1),
             ],
           ),
         );

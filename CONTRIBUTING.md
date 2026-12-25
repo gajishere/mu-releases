@@ -1,6 +1,6 @@
 # Contributing to mu
 
-Bug reports, ideas and pull requests are welcome. For anything bigger than a small fix, please [open an issue](https://github.com/gajishere/mu-releases/issues/new/choose) first, so nobody builds something that doesn't fit.
+Bug reports, ideas and pull requests are welcome. For anything bigger than a small fix, please [open an issue](https://github.com/gajishere/mu/issues/new/choose) first, so nobody builds something that doesn't fit.
 
 ## Set up
 

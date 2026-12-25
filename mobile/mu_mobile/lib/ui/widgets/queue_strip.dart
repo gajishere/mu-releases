@@ -2,6 +2,7 @@ import '../../protocol/protocol.dart';
 import '../core_scope.dart';
 import '../errors.dart';
 import '../material.dart';
+import '../motion.dart';
 import '../theme.dart';
 import 'common.dart';
 import 'pressable.dart';
@@ -58,12 +59,7 @@ class QueueStrip extends StatelessWidget {
   }
 }
 
-Future<void> _openQueue(BuildContext context) => showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      builder: (_) => const _QueueSheet(),
-    );
+Future<void> _openQueue(BuildContext context) => showMuSheet<void>(context, (_) => const _QueueSheet());
 
 class _QueueSheet extends StatelessWidget {
   const _QueueSheet();
@@ -77,22 +73,29 @@ class _QueueSheet extends StatelessWidget {
       builder: (context, _) {
         final items = store.held.value;
         final online = core.connection.isConnected;
-        return ConstrainedBox(
-          constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.8),
-          child: ListView(
-            shrinkWrap: true,
-            padding: EdgeInsets.fromLTRB(MuSpace.x4, 0, MuSpace.x4, MuSpace.x4 + MediaQuery.viewPaddingOf(context).bottom),
+        return MuSheet(
+          title: 'Waiting messages',
+          footer: items.isEmpty || store.header.value.running
+              ? null
+              : MuButton(
+                  label: 'Send now',
+                  kind: MuButtonKind.primary,
+                  expand: true,
+                  onPressed: online ? () => runAndReport(context, store.queueSendNow()) : null,
+                ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              const SheetHandle(),
-              Semantics(header: true, child: Text('Waiting messages', style: MuText.title)),
-              const SizedBox(height: MuSpace.x1),
-              Text(
-                items.isEmpty ? 'Nothing is waiting any more.' : 'They are sent in this order when the run ends.',
-                style: MuText.bodySmall,
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: MuSpace.x4),
+                child: Text(
+                  items.isEmpty ? 'Nothing is waiting any more.' : 'They are sent in this order when the run ends.',
+                  style: MuText.bodySmall,
+                ),
               ),
               for (final m in items)
                 Padding(
-                  padding: const EdgeInsets.only(top: MuSpace.x3),
+                  padding: const EdgeInsets.fromLTRB(MuSpace.x4, MuSpace.x3, MuSpace.x2, 0),
                   child: Row(
                     children: [
                       Expanded(
@@ -113,16 +116,6 @@ class _QueueSheet extends StatelessWidget {
                         onPressed: online ? () => runAndReport(context, store.queueRemove(m.id)) : null,
                       ),
                     ],
-                  ),
-                ),
-              if (items.isNotEmpty && !store.header.value.running)
-                Padding(
-                  padding: const EdgeInsets.only(top: MuSpace.x4),
-                  child: MuButton(
-                    label: 'Send now',
-                    kind: MuButtonKind.primary,
-                    expand: true,
-                    onPressed: online ? () => runAndReport(context, store.queueSendNow()) : null,
                   ),
                 ),
             ],

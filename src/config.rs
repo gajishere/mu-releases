@@ -511,7 +511,7 @@ impl CompactStrategy {
 }
 
 fn default_lead_model_id() -> String {
-    crate::model::ModelSpec::opus_5_5().cli_model_id
+    crate::model::ModelSpec::opus().cli_model_id
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -669,7 +669,7 @@ pub fn build_new_session_nodes_with_catalog(
 
     let trimmed = orch.default_lead_model_id.trim();
     let model = if trimmed.is_empty() {
-        crate::model::ModelSpec::opus_5_5()
+        crate::model::ModelSpec::opus()
     } else if let Some(found) = crate::model::ModelSpec::resolve_from_catalog(trimmed, catalog) {
         found
     } else {
@@ -1795,7 +1795,7 @@ mod tests {
         let mut o: OrchestrationSettings =
             toml::from_str("global_max_workers = 3\nauto_compact_threshold_pct = 60\nauto_compact_max_tokens = 250000\n").unwrap();
         o.split_compact_limit();
-        let (astra, opus) = (ModelSpec::gpt_6_3_astra(), ModelSpec::opus_5_5());
+        let (astra, opus) = (ModelSpec::gpt_6_3_astra(), ModelSpec::opus());
         assert_eq!(o.compact_limit(&astra), Some(250_000));
         for m in [&opus, &ModelSpec::gpt_6_2_sol(), &ModelSpec::neon()] {
             assert_eq!(o.compact_limit(m), None, "{}", m.display_name);

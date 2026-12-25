@@ -2,6 +2,7 @@ import '../../protocol/protocol.dart';
 import '../core_scope.dart';
 import '../errors.dart';
 import '../material.dart';
+import '../motion.dart';
 import '../theme.dart';
 import 'common.dart';
 import 'pressable.dart';
@@ -21,29 +22,16 @@ Future<bool> runAndReport(BuildContext context, Future<Reply> job) async {
 }
 
 /// Bottom sheet with rename / pin / archive for one session.
-Future<void> showSessionActions(BuildContext context, SessionSummary s) => showModalBottomSheet<void>(
-      context: context,
-      builder: (ctx) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const SheetHandle(),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(MuSpace.x5, MuSpace.x1, MuSpace.x5, MuSpace.x2),
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: Text(s.title.isEmpty ? 'Untitled session' : s.title, style: MuText.label.copyWith(color: MuColors.ink2), maxLines: 1, overflow: TextOverflow.ellipsis),
-              ),
-            ),
-            ...sessionActionRows(context, s, close: () => Navigator.pop(ctx)),
-            const SizedBox(height: MuSpace.x2),
-          ],
-        ),
+Future<void> showSessionActions(BuildContext context, SessionSummary s) => showMuSheet<void>(
+      context,
+      (ctx) => MuSheet(
+        title: s.title.isEmpty ? 'Untitled session' : s.title,
+        child: Column(children: sessionActionRows(context, s, close: () => Navigator.pop(ctx))),
       ),
     );
 
 /// The rows themselves; [context] outlives the sheet, [close] dismisses it.
-List<Widget> sessionActionRows(BuildContext context, SessionSummary s, {required VoidCallback close}) {
+List<Widget> sessionActionRows(BuildContext context, SessionSummary s, {required VoidCallback close, bool dense = false}) {
   final store = CoreScope.of(context).store;
   return [
     if (store.supports('rename_session'))
@@ -53,17 +41,17 @@ List<Widget> sessionActionRows(BuildContext context, SessionSummary s, {required
         final name = await showDialog<String>(context: context, builder: (_) => _RenameDialog(initial: s.title));
         if (name == null || name.trim().isEmpty || name.trim() == s.title || !context.mounted) return;
         await runAndReport(context, store.renameSession(s.id, name));
-      }),
+      }, dense: dense),
     if (store.supports('pin_session'))
       SheetAction(s.pinned ? Icons.push_pin_outlined : Icons.push_pin_rounded, s.pinned ? 'Unpin' : 'Pin to top', () {
         close();
         runAndReport(context, store.pinSession(s.id, !s.pinned));
-      }),
+      }, dense: dense),
     if (store.supports('archive_session'))
       SheetAction(s.archived ? Icons.unarchive_outlined : Icons.archive_outlined, s.archived ? 'Unarchive' : 'Archive', () {
         close();
         runAndReport(context, store.archiveSession(s.id, !s.archived));
-      }),
+      }, dense: dense),
   ];
 }
 
@@ -107,8 +95,14 @@ class _RenameDialogState extends State<_RenameDialog> {
 
 /// One 56 dp row of a bottom sheet.
 class SheetAction extends StatelessWidget {
-  const SheetAction(this.icon, this.label, this.onTap, {super.key, this.detail = ''});
+  const SheetAction(this.icon, this.label, this.onTap, {super.key, this.detail = '', this.color, this.dense = false});
   final IconData icon;
+
+  /// Of the icon; ink by default.
+  final Color? color;
+
+  /// For menus: a lower, narrower row.
+  final bool dense;
   final String label, detail;
   final VoidCallback? onTap;
 
@@ -116,14 +110,14 @@ class SheetAction extends StatelessWidget {
   Widget build(BuildContext context) => Pressable(
         onTap: onTap,
         radius: 0,
-        minSize: const Size(48, 56),
+        minSize: Size(48, dense ? 48 : 56),
         semanticLabel: detail.isEmpty ? label : '$label. $detail',
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: MuSpace.x5, vertical: MuSpace.x2),
+          padding: EdgeInsets.symmetric(horizontal: dense ? MuSpace.x4 : MuSpace.x5, vertical: MuSpace.x2),
           child: Row(
             children: [
-              Icon(icon, size: 22, color: MuColors.ink1),
-              const SizedBox(width: MuSpace.x4),
+              Icon(icon, size: dense ? 20 : 22, color: color ?? MuColors.ink1),
+              SizedBox(width: dense ? MuSpace.x3 : MuSpace.x4),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,

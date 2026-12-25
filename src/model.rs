@@ -85,11 +85,13 @@ pub struct ModelSpec {
 }
 
 impl ModelSpec {
-    pub fn opus_5_5() -> Self {
+    // "opus", "fable", "sonnet" and "haiku" are Claude Code's names for its newest of each family.
+    // When it moves one to a new version, the name and Pi id here must follow.
+    pub fn opus() -> Self {
         Self {
-            display_name: "Claude Opus 5.5".into(),
+            display_name: "Claude Opus 5.6".into(),
             cli_model_id: "opus".into(),
-            pi_model_id: "claude-opus-5-5".into(),
+            pi_model_id: "claude-opus-5-6".into(),
             provider: Provider::Anthropic,
         }
     }
@@ -105,9 +107,9 @@ impl ModelSpec {
 
     pub fn sonnet() -> Self {
         Self {
-            display_name: "Claude Sonnet 5.5".into(),
+            display_name: "Claude Sonnet 5.6".into(),
             cli_model_id: "sonnet".into(),
-            pi_model_id: "claude-sonnet-5-5".into(),
+            pi_model_id: "claude-sonnet-5-6".into(),
             provider: Provider::Anthropic,
         }
     }
@@ -119,6 +121,14 @@ impl ModelSpec {
             pi_model_id: "claude-haiku-5-5".into(),
             provider: Provider::Anthropic,
         }
+    }
+
+    pub fn opus_5_5() -> Self {
+        Self::versioned("Claude Opus 5.5", "claude-opus-5-5", Provider::Anthropic)
+    }
+
+    pub fn sonnet_5_5() -> Self {
+        Self::versioned("Claude Sonnet 5.5", "claude-sonnet-5-5", Provider::Anthropic)
     }
 
     pub fn opus_5() -> Self {
@@ -406,9 +416,9 @@ impl ModelSpec {
                 | "fable"
                 | "sonnet"
                 | "haiku"
-                | "claude-opus-5-5"
+                | "claude-opus-5-6"
                 | "claude-fable-5-2"
-                | "claude-sonnet-5-5"
+                | "claude-sonnet-5-6"
                 | "claude-haiku-5-5"
                 | "gpt-6.3-astra"
                 | "gpt-6.2-sol"
@@ -441,11 +451,13 @@ impl ModelSpec {
     pub fn catalog() -> Vec<ModelSpec> {
         vec![
             // Anthropic — latest generation
-            Self::opus_5_5(),
+            Self::opus(),
             Self::fable_5_2(),
             Self::sonnet(),
             Self::haiku_5_5(),
             // Anthropic — older supported models
+            Self::opus_5_5(),
+            Self::sonnet_5_5(),
             Self::opus_5(),
             Self::sonnet_5(),
             Self::fable_5_1(),
@@ -1309,7 +1321,7 @@ impl AgentNode {
                 role: PROJECT_LEAD_ROLE,
                 brief: PROJECT_LEAD_BRIEF,
                 kind: AgentRoleKind::Lead,
-                model: ModelSpec::opus_5_5(),
+                model: ModelSpec::opus(),
                 effort: EffortLevel::High,
                 sandbox: SandboxMode::MainWorkspace,
                 min_workers: 1,
@@ -1322,7 +1334,7 @@ impl AgentNode {
                 role: "Planner",
                 brief: "planner: designs concrete step-by-step plans before code edits",
                 kind: AgentRoleKind::Worker,
-                model: ModelSpec::opus_5_5(),
+                model: ModelSpec::opus(),
                 effort: EffortLevel::High,
                 sandbox: SandboxMode::ReadOnly,
                 min_workers: 1,
@@ -1387,7 +1399,7 @@ impl AgentNode {
                 role: "Diff Reviewer",
                 brief: "reviewer of Gemini diffs: audits bugs, regressions, and edge cases",
                 kind: AgentRoleKind::Reviewer,
-                model: ModelSpec::opus_5_5(),
+                model: ModelSpec::opus(),
                 effort: EffortLevel::High,
                 sandbox: SandboxMode::ReadOnly,
                 min_workers: 1,
@@ -1476,7 +1488,7 @@ impl AgentNode {
                 id: Uuid::new_v4().to_string(),
                 role: "Lead".into(),
                 kind: AgentRoleKind::Lead,
-                model: ModelSpec::opus_5_5(),
+                model: ModelSpec::opus(),
                 effort: EffortLevel::High,
                 ultracode: false,
                 sandbox: SandboxMode::MainWorkspace,
@@ -3001,6 +3013,13 @@ mod tests {
         assert_eq!(haiku_5_5.pi_model_id, "claude-haiku-5-5");
         assert!(haiku_5_5.is_featured());
 
+        // "opus" and "sonnet" are the newest ones; the ones before them are still there, as themselves
+        for (alias, id, name) in [("opus", "claude-opus-5-5", "Claude Opus 5.5"), ("sonnet", "claude-sonnet-5-5", "Claude Sonnet 5.5")] {
+            assert!(ModelSpec::resolve_from_catalog(alias, &catalog).unwrap().display_name.ends_with("5.6"));
+            let old = ModelSpec::resolve_from_catalog(id, &catalog).unwrap();
+            assert_eq!((old.cli_model_id.as_str(), old.display_name.as_str(), old.is_featured()), (id, name, false));
+        }
+
         // Older supported models across Anthropic, OpenAI, and Google
         let haiku_4_5 = ModelSpec::resolve_from_catalog("claude-haiku-4-5", &catalog)
             .expect("older claude-haiku-4-5 should be selectable");
@@ -3122,7 +3141,7 @@ mod tests {
                 id: format!("a{i}"),
                 role: "Lead".into(),
                 kind: AgentRoleKind::Lead,
-                model: ModelSpec::opus_5_5(),
+                model: ModelSpec::opus(),
                 effort: EffortLevel::Medium,
                 ultracode: false,
                 worker_badge: None,

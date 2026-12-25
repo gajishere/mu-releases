@@ -3,7 +3,10 @@ import '../errors.dart';
 import '../format.dart';
 import '../markdown/markdown_view.dart';
 import '../material.dart';
+import '../motion.dart';
 import '../theme.dart';
+import 'chat_extras.dart';
+import '../screens/changes_screen.dart' show DiffCounts;
 import 'common.dart';
 import 'live_clock.dart';
 import 'pressable.dart';
@@ -60,6 +63,7 @@ class _PromptBubble extends StatelessWidget {
             ),
             const SizedBox(height: MuSpace.x2),
             Text(e.text, style: MuText.body),
+            for (final src in e.media) Padding(padding: const EdgeInsets.only(top: MuSpace.x2), child: MuPicture(src)),
           ],
         ),
       ),
@@ -75,6 +79,14 @@ class _NoteRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final err = e.isError;
     final ink = err ? MuColors.danger : MuColors.ink2;
+    if (e.media.isNotEmpty && !err) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (final src in e.media) Padding(padding: const EdgeInsets.only(bottom: MuSpace.x2), child: MuPicture(src)),
+        ],
+      );
+    }
     // The desktop writes "Approved: `command`".
     final answered = RegExp(r'^(Approved|Denied): `(.*)`$', dotAll: true).firstMatch(e.text);
     return Semantics(
@@ -125,7 +137,6 @@ class _TurnBubbleState extends State<_TurnBubble> {
     final e = widget.e;
     final hasThoughts = e.thinking || e.thoughtText.isNotEmpty || e.thinkingMs > 0;
     final tools = e.tools;
-    final shown = _allTools ? tools : tools.take(_toolsShown).toList();
     final foot = <String>[
       // A reply cut off by a desktop restart keeps the label `live`.
       if (e.duration.isNotEmpty) e.duration == 'live' && !e.streaming ? 'stopped' : e.duration,
@@ -157,7 +168,14 @@ class _TurnBubbleState extends State<_TurnBubble> {
           ],
           if (tools.isNotEmpty) ...[
             const SizedBox(height: MuSpace.x2),
-            for (final t in shown) _ToolLine(t),
+            for (final t in tools.take(_toolsShown)) _ToolLine(t),
+            MuExpand(
+              open: _allTools && tools.length > _toolsShown,
+              builder: (_) => Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [for (final t in tools.skip(_toolsShown)) _ToolLine(t)],
+              ),
+            ),
             if (tools.length > _toolsShown)
               Align(
                 alignment: Alignment.centerLeft,
@@ -205,7 +223,13 @@ class _TurnBubbleState extends State<_TurnBubble> {
         mainAxisSize: MainAxisSize.min,
         children: [
           Text(label, style: MuText.bodySmall.copyWith(color: MuColors.ink3)),
-          if (canOpen) Icon(_thoughts ? Icons.expand_more_rounded : Icons.chevron_right_rounded, size: 18, color: MuColors.ink3),
+          if (canOpen)
+            AnimatedRotation(
+              turns: _thoughts ? 0.25 : 0,
+              duration: MuMotion.d(context, MuMotion.base),
+              curve: MuMotion.out,
+              child: Icon(Icons.chevron_right_rounded, size: 18, color: MuColors.ink3),
+            ),
         ],
       ),
     );
@@ -227,13 +251,16 @@ class _TurnBubbleState extends State<_TurnBubble> {
                   child: Align(alignment: Alignment.centerLeft, heightFactor: 1, child: head),
                 ),
         ),
-        if (_thoughts && canOpen)
-          Container(
+        MuExpand(
+          open: _thoughts && canOpen,
+          builder: (_) => Container(
+            width: double.infinity,
             margin: const EdgeInsets.only(left: MuSpace.x2),
             padding: const EdgeInsets.only(left: MuSpace.x3),
             decoration: BoxDecoration(border: Border(left: BorderSide(color: MuColors.lineStrong, width: 2))),
             child: Text(e.thoughtText, style: MuText.bodySmall.copyWith(color: MuColors.ink3)),
           ),
+        ),
       ],
     );
   }
@@ -245,10 +272,9 @@ class _ToolLine extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 2),
+    final row = Padding(
+      padding: EdgeInsets.symmetric(vertical: t.details ? 6 : 2),
       child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Expanded(
             child: Text.rich(
@@ -262,8 +288,21 @@ class _ToolLine extends StatelessWidget {
               overflow: TextOverflow.ellipsis,
             ),
           ),
+          if (t.added > 0 || t.removed > 0) ...[
+            const SizedBox(width: MuSpace.x2),
+            DiffCounts(DiffFile(added: t.added, removed: t.removed)),
+          ],
+          if (t.details) Icon(Icons.chevron_right_rounded, size: 16, color: MuColors.ink3),
         ],
       ),
+    );
+    if (!t.details || t.id.isEmpty) return row;
+    return Pressable(
+      radius: MuRadius.sm,
+      minSize: const Size(48, 36),
+      semanticLabel: '${t.verb} ${t.target}. Show details',
+      onTap: () => showToolDetails(context, t),
+      child: row,
     );
   }
 }

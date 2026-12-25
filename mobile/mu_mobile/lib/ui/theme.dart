@@ -12,6 +12,7 @@ library;
 
 
 import 'material.dart';
+import 'motion.dart';
 
 class _Palette {
   const _Palette({
@@ -172,6 +173,10 @@ abstract final class MuRadius {
   static const double sm = 8;
   static const double md = 10;
   static const double lg = 14;
+
+  /// Menus, the message box, and the top of a sheet.
+  static const double xl = 22;
+  static const double sheet = 28;
   static BorderRadius get rSm => BorderRadius.circular(sm);
   static BorderRadius get rMd => BorderRadius.circular(md);
   static BorderRadius get rLg => BorderRadius.circular(lg);
@@ -182,8 +187,9 @@ abstract final class MuMotion {
   static const Duration base = Duration(milliseconds: 200);
   static const Duration slow = Duration(milliseconds: 320);
 
-  /// Short springy overshoot for press-release and entrances.
-  static const Curve spring = Curves.easeOutBack;
+  /// Pages and tabs: see `motion.dart`.
+  static const Duration page = Duration(milliseconds: 140);
+
   static const Curve out = Curves.easeOutCubic;
 
   /// Zero when the system "reduce motion" / "remove animations" setting is on.
@@ -349,10 +355,9 @@ ThemeData buildMuTheme() {
     splashFactory: NoSplash.splashFactory,
     highlightColor: MuColors.press,
     dividerColor: MuColors.line,
-    // Android 14+ predictive back: the page follows the back gesture.
     pageTransitionsTheme: const PageTransitionsTheme(
       builders: {
-        TargetPlatform.android: PredictiveBackPageTransitionsBuilder(),
+        TargetPlatform.android: MuPageTransitionsBuilder(),
       },
     ),
     textSelectionTheme: TextSelectionThemeData(
@@ -418,7 +423,7 @@ ThemeData buildMuTheme() {
       modalBackgroundColor: MuColors.bg1,
       showDragHandle: false,
       shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(MuRadius.lg)),
+        borderRadius: BorderRadius.vertical(top: Radius.circular(MuRadius.sheet)),
       ),
     ),
     tooltipTheme: TooltipThemeData(

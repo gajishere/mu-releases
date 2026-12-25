@@ -73,6 +73,7 @@ impl MuApp {
         };
         let sid = self.active_session().id.clone();
         self.reply_suggestions.remove(&sid);
+        self.remote_tracker.mark_dirty();
         self.composer_input.update(cx, |s, cx| {
             s.set_value(text, window, cx);
             s.focus(window, cx);

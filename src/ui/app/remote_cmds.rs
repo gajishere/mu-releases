@@ -4,11 +4,12 @@
 //! unit-tested without a GPUI context; the `impl MuApp` block at the bottom is thin glue that
 //! `handle_remote_command` in `app.rs` calls into.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
 use serde_json::{Value, json};
 
+use crate::media::{self, Piece, Source};
 use crate::model::{
     EffortLevel, FlightEntry, ModelSpec, Session, SessionMode, is_delegated_worker_id,
     remote_visible_entries,
@@ -16,13 +17,18 @@ use crate::model::{
 use crate::ui::session_tools::sanitize_title;
 
 use super::MuApp;
-use super::remote_wire::{REMOTE_COMMAND_CAP, RemoteSnapshotCtx, tail_str};
-use super::runtime_perf::{entry_wire, serialize_remote_state_snapshot_json_ctx};
+use super::remote_wire::{REMOTE_COMMAND_CAP, RemoteSnapshotCtx, head_str, tail_str};
+use super::runtime_perf::{entry_wire, mode_str, serialize_remote_state_snapshot_json_ctx};
 
 /// Session titles set from the phone are cut to this many characters.
 const TITLE_MAX_CHARS: usize = 80;
 /// `worker_output.text` cap (the tail is kept).
 const WORKER_OUTPUT_CAP: usize = 48 * 1024;
+/// `tool_details` caps: the target, and all lines together.
+const TOOL_DETAIL_TARGET_CAP: usize = 8 * 1024;
+const TOOL_DETAIL_LINES_CAP: usize = 64 * 1024;
+/// Longest side of a picture sent by `media`.
+const MEDIA_MAX_SIDE: u32 = 1600;
 /// `entries_before` page size cap.
 const ENTRIES_PAGE_MAX: usize = 40;
 /// Total decoded attachment bytes accepted in one prompt.
@@ -83,6 +89,12 @@ const KNOWN_ACTIONS: &[&str] = &[
     "queue_remove",
     "queue_send_now",
     "run_action",
+    "chat_to_project",
+    "set_mode",
+    "start_task",
+    "dismiss_task",
+    "tool_details",
+    "media",
 ];
 
 /// Commands that act on the active session and honour the optional `session_id` guard.
@@ -102,6 +114,10 @@ pub(super) const GUARDED_ACTIONS: &[&str] = &[
     "queue_remove",
     "queue_send_now",
     "run_action",
+    "chat_to_project",
+    "set_mode",
+    "start_task",
+    "dismiss_task",
 ];
 
 pub(super) fn ok_reply() -> Value {
@@ -130,6 +146,19 @@ fn apply_plan_toggle(sess: &mut Session, on: bool) {
         sess.set_mode(SessionMode::Plan);
     } else if sess.mode() == SessionMode::Plan {
         sess.set_mode(SessionMode::Build);
+    }
+}
+
+/// `set_mode{mode}`: a chat has no modes.
+fn mode_param(chat: bool, params: &Value) -> Result<SessionMode, &'static str> {
+    if chat {
+        return Err("not_in_chat");
+    }
+    match params.get("mode").and_then(Value::as_str) {
+        Some("build") => Ok(SessionMode::Build),
+        Some("plan") => Ok(SessionMode::Plan),
+        Some("research") => Ok(SessionMode::Research),
+        _ => Err("unknown_mode"),
     }
 }
 
@@ -314,10 +343,10 @@ fn model_json(m: &ModelSpec) -> Value {
 }
 
 /// `models{}`: the read-only catalog the stage pickers offer.
-pub(super) fn models_reply() -> Value {
+pub(super) fn models_reply(catalog: &[ModelSpec]) -> Value {
     json!({
         "ok": true,
-        "models": ModelSpec::catalog().iter().map(model_json).collect::<Vec<_>>(),
+        "models": catalog.iter().map(model_json).collect::<Vec<_>>(),
         "efforts": EffortLevel::all().iter().map(|e| e.cli_value()).collect::<Vec<_>>(),
     })
 }
@@ -326,6 +355,7 @@ pub(super) fn models_reply() -> Value {
 /// active, and only to a catalog model and a known effort.
 pub(super) fn apply_stage_model(
     sess: &mut Session,
+    catalog: &[ModelSpec],
     run_active: bool,
     params: &Value,
 ) -> Value {
@@ -341,7 +371,7 @@ pub(super) fn apply_stage_model(
         return json!({"ok": false, "error": "stage_not_found"});
     };
     let model_id = params.get("model_id").and_then(|v| v.as_str()).unwrap_or("");
-    let Some(model) = ModelSpec::resolve_from_catalog(model_id, &ModelSpec::catalog()) else {
+    let Some(model) = ModelSpec::resolve_from_catalog(model_id, catalog) else {
         return json!({"ok": false, "error": "unknown_model"});
     };
     let effort_raw = params.get("effort").and_then(|v| v.as_str()).unwrap_or("");
@@ -423,6 +453,156 @@ pub(super) fn entries_before_reply(sess: &Session, params: &Value) -> Value {
         .map(|e| serde_json::to_value(entry_wire(e)).unwrap_or(Value::Null))
         .collect();
     json!({"ok": true, "entries": entries, "has_more": start > 0})
+}
+
+// ---------------------------------------------------------------------------
+// tool details
+// ---------------------------------------------------------------------------
+
+/// Whether the protected globs cover `path`, as written or inside the session's folder.
+fn protected(path: &str, working_dir: &str, globs: &[String]) -> bool {
+    [path.to_string(), format!("{working_dir}/{path}")]
+        .iter()
+        .any(|p| crate::backend::policy::path_protected(p, globs, &[]).is_some())
+}
+
+/// `tool_details{tool_id}`: what is stored of one tool call. Never one that touches a protected
+/// file: its stored input or output can hold the file's text.
+pub(super) fn tool_details_reply(sess: &Session, tool_id: &str, globs: &[String]) -> Value {
+    let tool = sess.entries.iter().rev().find_map(|e| match e {
+        FlightEntry::AgentTurn { tools, .. } => tools.iter().find(|t| t.id == tool_id),
+        _ => None,
+    });
+    let Some(tool) = tool else {
+        return err_reply("tool_not_found");
+    };
+    // The target is a path or a command line: each word of a command is looked at too. A list of
+    // changed files is one path per line.
+    // Whole commands and inputs that are too long to be one path are not taken for one.
+    let whole = std::iter::once(tool.target.as_str())
+        .chain(tool.lines.iter().map(String::as_str))
+        .filter(|p| p.len() < 1024);
+    let words = tool.target.split(|c: char| c.is_whitespace() || "\"'=<>|;&()".contains(c));
+    if whole.chain(words).filter(|p| !p.is_empty()).any(|p| protected(p, &sess.working_dir, globs)) {
+        return err_reply("protected_file");
+    }
+    let target = head_str(&tool.target, TOOL_DETAIL_TARGET_CAP);
+    let mut truncated = target.len() < tool.target.len();
+    let mut left = TOOL_DETAIL_LINES_CAP;
+    let mut lines = Vec::new();
+    for line in &tool.lines {
+        if left == 0 {
+            truncated = true;
+            break;
+        }
+        let text = head_str(line, left);
+        truncated |= text.len() < line.len();
+        lines.push(text);
+        left = left.saturating_sub(text.len() + 1);
+    }
+    json!({
+        "ok": true,
+        "verb": head_str(&tool.verb, 256),
+        "target": target,
+        "added": tool.added,
+        "removed": tool.removed,
+        "lines": lines,
+        "truncated": truncated,
+    })
+}
+
+// ---------------------------------------------------------------------------
+// media
+// ---------------------------------------------------------------------------
+
+/// Whether `src` is a picture the session's transcript shows: in an answer, a `show_media` note or
+/// a prompt's attachments.
+fn shows_picture(sess: &Session, src: &str) -> bool {
+    sess.entries.iter().any(|e| match e {
+        FlightEntry::AgentTurn { body, .. } => {
+            body.contains("![")
+                && crate::model::split_markdown_code_blocks(body).iter().any(|seg| match seg {
+                    crate::model::MarkdownSegment::Prose(text) => crate::media::split_prose(text)
+                        .into_iter()
+                        .flatten()
+                        .any(|p| matches!(p, Piece::Media(shown) if shown.iter().any(|s| s.src == src))),
+                    _ => false,
+                })
+        }
+        FlightEntry::SystemNote { text, is_error: false } => {
+            crate::media::parse_note(text).is_some_and(|(files, _)| files.iter().any(|f| f == src))
+        }
+        FlightEntry::Prompt { text, .. } => crate::media::prompt_media(text).1.iter().any(|m| m.1 == src),
+        _ => false,
+    })
+}
+
+/// An allowed picture, ready to be read off the UI thread.
+#[derive(Debug)]
+pub(super) struct MediaJob {
+    path: PathBuf,
+    globs: Vec<String>,
+}
+
+/// `media{src}`: only a picture the transcript really shows is ever opened. Touches no file.
+pub(super) fn media_job(sess: &Session, src: &str, globs: &[String]) -> Result<MediaJob, Value> {
+    if matches!(media::resolve(src, None), Source::Web(_)) {
+        return Err(err_reply("not_local"));
+    }
+    // A Markdown parser on the phone may hand back `%20` for a space.
+    let decoded = media::percent_decode(src);
+    let listed = [src, decoded.as_str()].into_iter().find(|s| shows_picture(sess, s));
+    let wd = sess.has_folder().then_some(sess.working_dir.as_str());
+    match listed.map(|s| media::resolve(s, wd)) {
+        Some(Source::File(path))
+            if media::kind_of(&path) == Some(media::Kind::Picture)
+                && !protected(&path.to_string_lossy(), &sess.working_dir, globs) =>
+        {
+            Ok(MediaJob { path, globs: globs.to_vec() })
+        }
+        Some(Source::Web(_)) => Err(err_reply("not_local")),
+        _ => Err(err_reply("media_not_found")),
+    }
+}
+
+impl MediaJob {
+    pub(super) fn reply(&self) -> Value {
+        self.encode().unwrap_or_else(|| err_reply("media_not_found"))
+    }
+
+    fn encode(&self) -> Option<Value> {
+        // A link may lead into a protected folder.
+        let real = std::fs::canonicalize(&self.path).ok()?;
+        if crate::backend::policy::path_protected(&real.to_string_lossy(), &self.globs, &[]).is_some() {
+            return None;
+        }
+        let decoded = media::decode(&self.path, MEDIA_MAX_SIDE, MEDIA_MAX_SIDE).ok()?;
+        let mut rgba = decoded.frames.into_iter().next()?.into_buffer();
+        rgba.chunks_exact_mut(4).for_each(|p| p.swap(0, 2));
+        let mut img = image::DynamicImage::ImageRgba8(rgba);
+        // An SVG may be rendered at up to twice its size.
+        if img.width() > MEDIA_MAX_SIDE || img.height() > MEDIA_MAX_SIDE {
+            img = img.thumbnail(MEDIA_MAX_SIDE, MEDIA_MAX_SIDE);
+        }
+        let (width, height) = (img.width(), img.height());
+        let see_through = img.as_rgba8().is_some_and(|i| i.pixels().any(|p| p.0[3] != 255));
+        let mut bytes = std::io::Cursor::new(Vec::new());
+        let mime = if see_through {
+            img.write_to(&mut bytes, image::ImageFormat::Png).ok()?;
+            "image/png"
+        } else {
+            let jpeg = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut bytes, 85);
+            img.into_rgb8().write_with_encoder(jpeg).ok()?;
+            "image/jpeg"
+        };
+        Some(json!({
+            "ok": true,
+            "mime": mime,
+            "base64": crate::notify::encode_base64(&bytes.into_inner()),
+            "width": width,
+            "height": height,
+        }))
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -561,6 +741,8 @@ impl MuApp {
             needs_you: &data.needs_you,
             held: &data.held,
             actions: data.actions,
+            suggestion: data.suggestion.as_deref(),
+            check: data.check.as_ref(),
             activity: self.activity.log(sid),
             question_of: &question_of,
             now: Instant::now(),
@@ -690,6 +872,7 @@ impl MuApp {
                     ok_reply()
                 }
             }
+            "set_plan_mode" if self.active_session().chat => err_reply("not_in_chat"),
             "set_plan_mode" => {
                 let on = params.get("on").and_then(|v| v.as_bool()).unwrap_or(false);
                 let sess = self.active_session_mut();
@@ -699,12 +882,37 @@ impl MuApp {
                 cx.notify();
                 plan_reply(on)
             }
+            "set_mode" => match mode_param(self.active_session().chat, params) {
+                Err(code) => err_reply(code),
+                Ok(mode) => {
+                    // Like the composer's mode button, this works during a run too.
+                    self.set_session_mode(mode, cx);
+                    json!({"ok": true, "mode": mode_str(self.active_session().mode())})
+                }
+            },
+            "tool_details" => {
+                let tool_id = params.get("tool_id").and_then(Value::as_str).unwrap_or("");
+                let globs = crate::backend::pi::parse_protected_globs(&self.config.safety.protected_globs);
+                tool_details_reply(self.active_session(), tool_id, &globs)
+            }
+            "media" => {
+                let src = params.get("src").and_then(Value::as_str).unwrap_or("");
+                let globs = crate::backend::pi::parse_protected_globs(&self.config.safety.protected_globs);
+                match media_job(self.active_session(), src, &globs) {
+                    Err(reply) => reply,
+                    Ok(job) => {
+                        // The reply is made where this command's answer is sent.
+                        self.remote_media_job = Some(job);
+                        ok_reply()
+                    }
+                }
+            }
             "worker_output" => {
                 let wid = params.get("worker_id").and_then(|v| v.as_str()).unwrap_or("");
                 worker_output_reply(self.active_session(), wid)
             }
             "entries_before" => entries_before_reply(self.active_session(), params),
-            "models" => models_reply(),
+            "models" => models_reply(&self.provider_catalog.models),
             "set_bypass" => match set_bypass_check(params) {
                 Err(reply) => reply,
                 Ok(()) => {
@@ -718,7 +926,8 @@ impl MuApp {
             "set_stage_model" => {
                 let sid = self.active_session().id.clone();
                 let busy = self.active_runs.contains_key(&sid) || self.bg_reviews.contains_key(&sid);
-                let reply = apply_stage_model(self.active_session_mut(), busy, params);
+                let catalog = self.provider_catalog.models.clone();
+                let reply = apply_stage_model(self.active_session_mut(), &catalog, busy, params);
                 if reply.get("ok") == Some(&json!(true)) {
                     self.persist_session(&sid, cx);
                     cx.notify();
@@ -758,7 +967,7 @@ pub(super) mod tests {
             id: id.into(),
             role: "Lead".into(),
             kind: AgentRoleKind::Lead,
-            model: ModelSpec::opus_5_5(),
+            model: ModelSpec::opus(),
             effort: EffortLevel::Medium,
             ultracode: false,
             worker_badge: None,
@@ -971,7 +1180,7 @@ pub(super) mod tests {
 
     #[test]
     fn models_lists_the_catalog_and_efforts() {
-        let r = models_reply();
+        let r = models_reply(&ModelSpec::catalog());
         assert_eq!(r["ok"], true);
         let models = r["models"].as_array().unwrap();
         assert_eq!(models.len(), ModelSpec::catalog().len());
@@ -987,6 +1196,7 @@ pub(super) mod tests {
         let (sandbox, trigger, role) = (s.nodes[0].sandbox, s.nodes[0].trigger, s.nodes[0].role.clone());
         let ok = apply_stage_model(
             &mut s,
+            &ModelSpec::catalog(),
             false,
             &json!({"stage": 0, "model_id": "haiku", "effort": "high"}),
         );
@@ -1000,7 +1210,7 @@ pub(super) mod tests {
         assert_eq!(ok["model"]["id"], "haiku");
 
         let before = s.nodes[0].model.clone();
-        let bad = |s: &mut Session, running: bool, p: Value| apply_stage_model(s, running, &p);
+        let bad = |s: &mut Session, running: bool, p: Value| apply_stage_model(s, &ModelSpec::catalog(), running, &p);
         let good = json!({"stage": 0, "model_id": "sonnet", "effort": "low"});
         assert_eq!(bad(&mut s, true, good)["error"], "run_active");
         assert_eq!(s.nodes[0].model, before, "refused while a run is active");
@@ -1256,6 +1466,104 @@ pub(super) mod tests {
         let _ = std::fs::remove_file(&outside);
         let _ = std::fs::remove_dir_all(dir.parent().unwrap());
     }
+    #[test]
+    fn set_mode_takes_the_three_modes_and_no_chat() {
+        for (word, mode) in [("build", SessionMode::Build), ("plan", SessionMode::Plan), ("research", SessionMode::Research)] {
+            assert_eq!(mode_param(false, &json!({"mode": word})), Ok(mode));
+            assert_eq!(mode_str(mode), word);
+            assert_eq!(mode_param(true, &json!({"mode": word})), Err("not_in_chat"));
+        }
+        for p in [json!({}), json!({"mode": "chat"}), json!({"mode": "Plan"}), json!({"mode": 1})] {
+            assert_eq!(mode_param(false, &p), Err("unknown_mode"), "{p}");
+        }
+    }
+
+    fn call(id: &str, target: &str, lines: Vec<String>) -> crate::model::ToolCallEntry {
+        crate::model::ToolCallEntry { id: id.into(), verb: "Write".into(), target: target.into(), added: 2, removed: 1, lines, expanded: false }
+    }
+
+    fn with_tools(tools: Vec<crate::model::ToolCallEntry>) -> Session {
+        let mut s = session("a");
+        let mut t = turn("lead", "done");
+        if let FlightEntry::AgentTurn { tools: list, .. } = &mut t {
+            *list = tools;
+        }
+        s.entries.push(t);
+        s
+    }
+
+    #[test]
+    fn tool_details_are_capped_and_never_show_a_protected_file() {
+        let globs = vec![".env*".to_string()];
+        let s = with_tools(vec![
+            call("ok", "src/a.rs", vec!["+x".into()]),
+            call("big", &"t ".repeat(TOOL_DETAIL_TARGET_CAP), vec!["l".repeat(TOOL_DETAIL_LINES_CAP + 5), "more".into()]),
+            call("path", "cfg/.env", vec!["SECRET".into()]),
+            call("shell", "cat .env.local | head", vec!["SECRET".into()]),
+            call("many", "src/a.rs", vec!["src/a.rs".into(), ".env".into()]),
+        ]);
+        let get = |id: &str| tool_details_reply(&s, id, &globs);
+        assert_eq!(
+            get("ok"),
+            json!({"ok": true, "verb": "Write", "target": "src/a.rs", "added": 2, "removed": 1, "lines": ["+x"], "truncated": false})
+        );
+        let big = get("big");
+        assert_eq!(big["target"].as_str().unwrap().len(), TOOL_DETAIL_TARGET_CAP);
+        assert_eq!(big["lines"].as_array().unwrap().len(), 1);
+        assert_eq!(big["lines"][0].as_str().unwrap().len(), TOOL_DETAIL_LINES_CAP);
+        assert_eq!(big["truncated"], true);
+        for id in ["path", "shell", "many"] {
+            assert_eq!(get(id), err_reply("protected_file"), "{id}");
+        }
+        assert_eq!(get("nope"), err_reply("tool_not_found"));
+        let wire = serde_json::to_value(entry_wire(&s.entries[0])).unwrap();
+        assert_eq!(wire["tools"][0], json!({"verb": "Write", "target": "src/a.rs", "id": "ok", "added": 2, "removed": 1, "details": true}));
+    }
+
+    #[test]
+    fn media_opens_only_pictures_the_transcript_shows() {
+        let dir = std::env::temp_dir().join(format!("mu-media-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        image::RgbImage::new(3200, 800).save(dir.join("wide shot.png")).unwrap();
+        image::RgbaImage::new(4, 4).save(dir.join("clear.png")).unwrap();
+        image::RgbImage::new(4, 4).save(dir.join("hidden.png")).unwrap();
+        let note = crate::media::note_text(&["clear.png".into(), "clip.mp4".into()], None);
+        let mut s = session("a");
+        s.working_dir = dir.to_string_lossy().into_owned();
+        s.entries.push(turn(
+            "t",
+            "![a](<wide shot.png>) ![w](https://x.test/a.png) ![n](//server/share/a.png) ![k](.env.png)\n\n```\n![c](hidden.png)\n```",
+        ));
+        s.entries.push(FlightEntry::SystemNote { text: note.clone(), is_error: false });
+        s.entries.push(prompt("p", "look\n[Attached: <C:/shots/b.jpg>, a.txt]"));
+        let globs = vec![".env*".to_string()];
+        let get = |src: &str| media_job(&s, src, &globs);
+        let why = |src: &str| get(src).unwrap_err()["error"].clone();
+
+        // Listed: an answer (also percent-encoded), a note, an attachment.
+        for src in ["wide shot.png", "wide%20shot.png", "clear.png", "C:/shots/b.jpg"] {
+            assert!(get(src).is_ok(), "{src}");
+        }
+        // Not shown: on disk but unlisted, in a code block, a video, another path to a listed file.
+        for src in ["hidden.png", "clip.mp4", "./clear.png", "C:/Windows/win.png", "//server/share/a.png", ".env.png", ""] {
+            assert_eq!(why(src), "media_not_found", "{src}");
+        }
+        assert_eq!(why("https://x.test/a.png"), "not_local");
+
+        let wide = get("wide shot.png").unwrap().reply();
+        assert_eq!((wide["mime"].as_str(), wide["width"].as_u64(), wide["height"].as_u64()), (Some("image/jpeg"), Some(1600), Some(400)));
+        assert!(!wide["base64"].as_str().unwrap().is_empty());
+        assert_eq!(get("clear.png").unwrap().reply()["mime"], "image/png");
+        assert_eq!(get("C:/shots/b.jpg").unwrap().reply(), err_reply("media_not_found"), "gone");
+
+        let prompt_wire = serde_json::to_value(entry_wire(&s.entries[2])).unwrap();
+        assert_eq!(prompt_wire["media"], json!(["C:/shots/b.jpg"]));
+        assert_eq!(prompt_wire["text"], "look\n[Attached: b.jpg, a.txt]");
+        assert_eq!(serde_json::to_value(entry_wire(&s.entries[1])).unwrap()["media"], json!(["clear.png"]));
+        assert!(serde_json::to_value(entry_wire(&s.entries[0])).unwrap().get("media").is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn phone_plan_off_never_lifts_research() {
         let mut s = session("a");

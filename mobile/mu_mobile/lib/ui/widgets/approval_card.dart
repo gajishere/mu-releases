@@ -3,9 +3,11 @@ import '../core_scope.dart';
 import '../errors.dart';
 import '../format.dart' show providerOf;
 import '../material.dart';
+import '../motion.dart';
 import '../theme.dart';
 import 'common.dart';
 import 'pressable.dart';
+import 'session_actions.dart';
 import 'provider_mark.dart';
 
 /// How long both decision buttons stay inert after a NEW approval card appears, so a tap that was meant for
@@ -171,47 +173,22 @@ class _ApprovalBodyState extends State<ApprovalBody> with SingleTickerProviderSt
         destructive: true,
       );
 
-  void _more() {
-    showModalBottomSheet<void>(
-      context: context,
-      builder: (ctx) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const SheetHandle(),
-            Pressable(
-              radius: 0,
-              minSize: const Size(48, 64),
-              semanticLabel: 'Approve and stop asking. Turns approvals off on the desktop.',
-              onTap: () {
-                Navigator.pop(ctx);
-                _approveWithBypass();
-              },
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: MuSpace.x5, vertical: MuSpace.x2),
-                child: Row(
-                  children: [
-                    Icon(Icons.shield_outlined, size: 22, color: MuColors.danger),
-                    const SizedBox(width: MuSpace.x4),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text('Approve and stop asking…', style: MuText.body),
-                          Text('Turns approvals off on the desktop. You confirm first.', style: MuText.caption),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-            const SizedBox(height: MuSpace.x2),
-          ],
+  void _more() => showMuSheet<void>(
+        context,
+        (ctx) => MuSheet(
+          title: 'More ways to answer',
+          child: SheetAction(
+            Icons.shield_outlined,
+            'Approve and stop asking…',
+            () {
+              Navigator.pop(ctx);
+              _approveWithBypass();
+            },
+            detail: 'Turns approvals off on the desktop. You confirm first.',
+            color: MuColors.danger,
+          ),
         ),
-      ),
-    );
-  }
+      );
 
   @override
   Widget build(BuildContext context) {

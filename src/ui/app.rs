@@ -751,6 +751,8 @@ pub struct MuApp {
     window_active: bool,
     /// Agent-suggested replies by session id (`suggest_reply`), offered in an empty composer.
     reply_suggestions: HashMap<String, String>,
+    /// Set by the phone's `media` command for whoever holds its reply to run.
+    remote_media_job: Option<remote_cmds::MediaJob>,
     /// The composer placeholder last pushed to the input (suggestion or the default).
     composer_placeholder: String,
 
@@ -839,6 +841,8 @@ pub struct MuApp {
     pending_questions: HashMap<String, PendingQuestion>,
     /// What each chat was last sent, attachments included: sent again if it goes on in Code.
     chat_sent: HashMap<String, (String, Vec<ImageAttachment>)>,
+    /// Folders agents asked to switch to, until their turn ends and the user is asked.
+    folder_requests: HashMap<String, PathBuf>,
     /// The suggested task whose instructions are unfolded.
     open_side_task: Option<String>,
     /// Suggested tasks just started or dismissed, drawn while their row closes: session, place, task.
@@ -866,6 +870,9 @@ pub struct MuApp {
     remote_view: Option<String>,
     /// A phone command is running in a session the desktop is not showing.
     remote_acting: bool,
+    /// A session was just made here: its message box gets the focus.
+    focus_new_session: bool,
+    finished: session_rail::Finished,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -2195,6 +2202,7 @@ impl MuApp {
             run_dock: run_dock::RunDockState::default(),
             window_active: true,
             reply_suggestions: HashMap::new(),
+            remote_media_job: None,
             composer_placeholder: reply_suggestion::COMPOSER_PLACEHOLDER.to_string(),
             palette_open: false,
             palette_search_input,
@@ -2276,6 +2284,7 @@ impl MuApp {
             composer_model_provider_filter: None,
             pending_questions: HashMap::new(),
             chat_sent: HashMap::new(),
+            folder_requests: HashMap::new(),
             open_side_task: None,
             leaving_side_tasks: Vec::new(),
             folds: Default::default(),
@@ -2292,6 +2301,8 @@ impl MuApp {
             phone_app: first_run::PhoneApp::default(),
             remote_view: None,
             remote_acting: false,
+            focus_new_session: false,
+            finished: Default::default(),
             _subscriptions: subscriptions,
         };
         // The top-bar notice is truncated and overwritten by any later action: keep the
@@ -2780,6 +2791,8 @@ impl MuApp {
             needs_you: &data.needs_you,
             held: &data.held,
             actions: data.actions,
+            suggestion: data.suggestion.as_deref(),
+            check: data.check.as_ref(),
             activity: self.activity.log(active_sid),
             question_of: &question_of,
             now: std::time::Instant::now(),
@@ -2998,6 +3011,10 @@ impl MuApp {
             // A new message answers the card that asked for a folder.
             self.cancel_pending_question_for(&session_id);
             self.chat_sent.insert(session_id.clone(), (agent_prompt.clone(), images.clone()));
+        }
+        // So does one on a session whose agent asked for another folder.
+        if self.pending_questions.get(&session_id).is_some_and(|q| q.items.first().is_some_and(|i| i.header == project_filter::FOLDER_HEADER)) {
+            self.cancel_pending_question_for(&session_id);
         }
         // The last run was cut off: the lead hears about it whichever way this one was started.
         if let Some(s) = self.session_by_id(&session_id).filter(|s| s.interrupted != crate::model::Interrupted::No) {
@@ -5625,16 +5642,22 @@ impl MuApp {
         sess.branch = "…".into();
         sess.diffs.clear();
         self.continue_chat_in_project(&sid);
-        if self.active_session().id == sid {
+        // For a phone acting on a session the desktop does not show, its view stays as it is.
+        let shown = !self.remote_acting && self.active_session().id == sid;
+        if shown {
             self.follow_project(&raw);
         }
-        self.workspace_files_dir = None;
-        self.discovered_skills_dir = None;
-        self.workspace_file_cache.invalidate();
-        self.editing_workdir = false;
+        if !self.remote_acting {
+            self.workspace_files_dir = None;
+            self.discovered_skills_dir = None;
+            self.workspace_file_cache.invalidate();
+            self.editing_workdir = false;
+        }
         self.status_notice = Some(format!("Workspace: {}", raw));
         self.persist_sessions(cx);
-        self.ensure_workspace_files_indexed(cx);
+        if !self.remote_acting {
+            self.ensure_workspace_files_indexed(cx);
+        }
         self.refresh_diff_for_session(sid, cx);
         cx.notify();
     }
@@ -5716,6 +5739,7 @@ impl MuApp {
         let sid = sess.id.clone();
         self.sessions.insert(0, sess);
         self.active_session_idx = 0;
+        self.focus_new_session = true;
         self.selected_node_id = None;
         self.reply_quote = None;
         self.pending_unknown_slash_draft = None;
@@ -6516,6 +6540,7 @@ impl MuApp {
             }
             "show_media" => self.show_media_control(session_id, params, cx),
             "suggest_task" => self.suggest_task_control(session_id, params, cx),
+            "switch_folder" => self.switch_folder_control(session_id, params, cx),
             "suggest_reply" => {
                 let text = params
                     .get("text")
@@ -6589,7 +6614,7 @@ impl MuApp {
             }
             other => json!({
                 "ok": false,
-                "error": format!("Unknown control action `{other}`. Valid actions: state, transcript, set_chain, add_stage, update_stage, remove_stage, save_template, apply_template, delete_template, set_default_template, update_settings, ask_question, suggest_reply, suggest_task, update_checklist, show_media, research, research_ask, research_start, research_stop, research_check, research_pdf, research_view, research_status, new_chat, dispatch_workers, make_image"),
+                "error": format!("Unknown control action `{other}`. Valid actions: state, transcript, set_chain, add_stage, update_stage, remove_stage, save_template, apply_template, delete_template, set_default_template, update_settings, ask_question, suggest_reply, suggest_task, switch_folder, update_checklist, show_media, research, research_ask, research_start, research_stop, research_check, research_pdf, research_view, research_status, new_chat, dispatch_workers, make_image"),
             }),
         }
     }
@@ -7014,6 +7039,7 @@ impl MuApp {
         }
         self.bump_active_session_to_top();
         self.persist_session(&session_id, cx);
+        self.name_session_from(&session_id, if trimmed.is_empty() { &agent_prompt } else { &trimmed }, cx);
 
         let checkpoint_prompt_id = if mode == SessionMode::Build && has_folder {
             Some(prompt_id)
@@ -7328,7 +7354,7 @@ impl MuApp {
 
     fn close_overlays_with_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let above_review = self.has_dismissible_overlay_open() || self.suggestions.is_open();
-        if self.review.is_open() && !above_review && self.drop_review_pick(window, cx) {
+        if (self.review.is_open() || self.diff_open) && !above_review && self.drop_review_pick(window, cx) {
             return;
         }
         let was_settings = self.settings_open;
@@ -7504,6 +7530,7 @@ impl MuApp {
         let sid = sess.id.clone();
         self.sessions.insert(0, sess);
         self.active_session_idx = 0;
+        self.focus_new_session = true;
         self.selected_node_id = None;
         self.persist_session(&sid, cx);
         self.ensure_workspace_files_indexed(cx);
@@ -8500,16 +8527,9 @@ impl MuApp {
         let session_id = self.active_session().id.clone();
         let mode = self.active_session().mode();
         let has_folder = self.active_session().has_folder();
-        let config = self.config.clone();
-
-        let mut needs_ai_title = false;
         let workers_reg = self.workers.clone();
         {
             let sess = self.active_session_mut();
-            if title_needs_auto(&sess.title, sess.title_locked) {
-                sess.title = "Naming…".into();
-                needs_ai_title = true;
-            }
             sess.status = SessionStatus::Running;
             // A manual prompt makes this an ordinary session, no longer an automation run.
             sess.automation_job_id = None;
@@ -8536,31 +8556,7 @@ impl MuApp {
         self.bump_active_session_to_top();
         self.persist_session(&session_id, cx);
 
-        if needs_ai_title && !text.trim().is_empty() {
-            let sid_title = session_id.clone();
-            let prompt_for_title = text.clone();
-            let cfg_title = config;
-            let chat = mode == SessionMode::Chat;
-            let rt_title = self.runtime.clone();
-            cx.spawn(async move |weak, cx| {
-                let ai_title = rt_title
-                    .spawn(async move {
-                        orchestrator::generate_ai_session_title(&prompt_for_title, &cfg_title, chat).await
-                    })
-                    .await
-                    .unwrap_or_else(|_| "Session".into());
-                let _ = weak.update(cx, |this, cx| {
-                    if let Some(s) = this.sessions.iter_mut().find(|x| x.id == sid_title) {
-                        if !s.title_locked && (s.title == "Naming…" || s.title == "New Session") {
-                            s.title = ai_title;
-                            this.persist_session(&sid_title, cx);
-                            cx.notify();
-                        }
-                    }
-                });
-            })
-            .detach();
-        }
+        self.name_session_from(&session_id, &text, cx);
 
         let checkpoint_prompt_id = if mode == SessionMode::Build && has_folder {
             Some(prompt_id)
@@ -8570,6 +8566,35 @@ impl MuApp {
         self.launch_run_for_session(session_id, agent_prompt, images, checkpoint_prompt_id, cx);
 
         cx.notify();
+    }
+
+    /// Lets the AI name a session that still has its placeholder name, after its first message.
+    fn name_session_from(&mut self, sid: &str, prompt: &str, cx: &mut Context<Self>) {
+        let Some(sess) = self.session_by_id_mut(sid) else { return };
+        if prompt.trim().is_empty() || !title_needs_auto(&sess.title, sess.title_locked) {
+            return;
+        }
+        sess.title = "Naming…".into();
+        let chat = sess.mode() == SessionMode::Chat;
+        self.persist_session(sid, cx);
+        let (sid, prompt, config, rt) = (sid.to_string(), prompt.to_string(), self.config.clone(), self.runtime.clone());
+        cx.spawn(async move |weak, cx| {
+            let ai_title = rt
+                .spawn(async move { orchestrator::generate_ai_session_title(&prompt, &config, chat).await })
+                .await
+                .unwrap_or_else(|_| "Session".into());
+            let _ = weak.update(cx, |this, cx| {
+                if let Some(s) = this.session_by_id_mut(&sid)
+                    && !s.title_locked
+                    && (s.title == "Naming…" || s.title == "New Session")
+                {
+                    s.title = ai_title;
+                    this.persist_session(&sid, cx);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     /// Triggers an independent read-only review of the active working tree git diff.
@@ -9495,9 +9520,17 @@ impl MuApp {
                 } else {
                     serde_json::json!({"ok": false, "error": "revoked"})
                 };
-                if let Ok(mut guard) = reply.lock() {
-                    if let Some(tx) = guard.take() {
-                        let _ = tx.send(res);
+                if let Some(tx) = reply.lock().ok().and_then(|mut guard| guard.take()) {
+                    // `media` is decoded off the UI thread and answers from there.
+                    match self.remote_media_job.take() {
+                        Some(job) => {
+                            self.runtime.spawn_blocking(move || {
+                                let _ = tx.send(job.reply());
+                            });
+                        }
+                        None => {
+                            let _ = tx.send(res);
+                        }
                     }
                 }
                 true
@@ -9855,6 +9888,7 @@ impl MuApp {
                     return true;
                 }
                 if cancelled {
+                    self.folder_requests.remove(&session_id);
                     if self.retries.remove(&session_id).is_some() && let Some(l) = self.activity.log_mut(&session_id) {
                         l.retrying(false);
                     }
@@ -9933,6 +9967,7 @@ impl MuApp {
                 {
                     return true;
                 }
+                self.ask_for_folder(&session_id, cx);
 
                 let is_background = self.active_session().id != session_id;
                 let bg_workers_live = self.workers.has_active_waves(&session_id);
@@ -10633,6 +10668,7 @@ impl MuApp {
         let total_added: usize = sess.diffs.iter().map(|d| d.added).sum();
         let total_removed: usize = sess.diffs.iter().map(|d| d.removed).sum();
         let has_diff = total_added > 0 || total_removed > 0;
+        let no_folder = !sess.chat && !sess.has_folder();
         let workdir_action = if sess.chat {
             "Continue in a project: choose a folder and keep this conversation"
         } else {
@@ -10807,6 +10843,8 @@ impl MuApp {
                                             workdir_vis,
                                             cx,
                                         )
+                                            // Without a folder this is the next thing to click, so it looks like a button.
+                                            .when(no_folder, |d| d.bg(p.bg_2).border_1().border_color(p.line_strong))
                                             .flex_shrink(1.)
                                             .min_w_0()
                                             .tooltip(move |window, cx| {
@@ -10836,7 +10874,7 @@ impl MuApp {
                                                         .path("icons/folder.svg")
                                                         .size(px(11.5))
                                                         .flex_shrink_0()
-                                                        .text_color(p.ink_3),
+                                                        .text_color(if no_folder { p.ink_1 } else { p.ink_3 }),
                                                 ),
                                             )
                                             .child(
@@ -10844,14 +10882,14 @@ impl MuApp {
                                                     .min_w_0()
                                                     .max_w(px(top_bar.workdir_label_max_width_px))
                                                     .text_size(px(11.5))
-                                                    .text_color(p.ink_3)
+                                                    .text_color(if no_folder { p.ink_1 } else { p.ink_3 })
                                                     .truncate()
                                                     .child(if sess.chat {
                                                         "Continue in a project".to_string()
                                                     } else if sess.has_folder() {
                                                         format!("{} · {}", sess.project_name(), sess.branch)
                                                     } else {
-                                                        "No folder".to_string()
+                                                        "Choose folder…".to_string()
                                                     }),
                                             ),
                                     ),
@@ -11077,10 +11115,10 @@ impl MuApp {
                                             cx,
                                         )
                                             .when(sess.chat, |d| d.hidden())
-                                            .aria_keyshortcuts("Ctrl+L")
+                                            .aria_keyshortcuts("Ctrl+Shift+L")
                                             .tooltip(|window, cx| {
                                                 gpui_kit::component::tooltip::Tooltip::new(
-                                                    "Toggle Live View (Ctrl+L)",
+                                                    "Toggle Live View (Ctrl+Shift+L)",
                                                 )
                                                 .build(window, cx)
                                             })
@@ -17653,6 +17691,13 @@ impl MuApp {
                                 .text_size(self.fs(12.))
                                 .text_color(p.ink_2)
                                 .child("This chat moves to Code, where the agent can read and edit files in that folder.")
+                        } else if item.header == project_filter::FOLDER_HEADER {
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .text_size(self.fs(12.))
+                                .text_color(p.ink_2)
+                                .child("The conversation stays. Agents in this session then work in that folder.")
                         } else {
                             div().flex_1().min_w_0().child(Input::new(&self.question_other_input))
                         })
@@ -18425,6 +18470,9 @@ impl MuApp {
                 )
             })
             .child(self.render_diff_drawer_files(content_needed, cx))
+            .when(content_needed && self.has_review_comments(), |d| {
+                d.child(self.render_review_comment_bar(&p, true, cx))
+            })
             // 1-Click Git Actions Dock (Commit / Push / Open PR)
             .child(
                 div()
@@ -25014,9 +25062,14 @@ impl Render for MuApp {
         }
         // Any path that changed the active session (click, remote, create, fork, delete,
         // automation) is reconciled here, after the event, with the composer draft.
-        if self.active_session().id != self.composer_session_id {
-            cx.defer_in(window, |this, window, cx| {
+        self.track_finished();
+        let focus = std::mem::take(&mut self.focus_new_session) && !self.has_modal_overlay_open();
+        if focus || self.active_session().id != self.composer_session_id {
+            cx.defer_in(window, move |this, window, cx| {
                 this.sync_composer_to_active(window, cx);
+                if focus {
+                    this.composer_input.update(cx, |s, cx| s.focus(window, cx));
+                }
             });
         }
         self.close_project_panels_in_chat();
@@ -25574,6 +25627,7 @@ impl Render for MuApp {
             .on_action(cx.listener(|this, _: &shortcuts::ZoomIn, _, cx| this.zoom(Some(true), cx)))
             .on_action(cx.listener(|this, _: &shortcuts::ZoomOut, _, cx| this.zoom(Some(false), cx)))
             .on_action(cx.listener(|this, _: &shortcuts::ZoomReset, _, cx| this.zoom(None, cx)))
+            .on_action(cx.listener(|this, _: &shortcuts::FocusChatBox, window, cx| this.focus_chat_box(window, cx)))
             .on_action(cx.listener(|this, _: &shortcuts::FindInChat, window, cx| this.open_find(window, cx)))
             .on_action(cx.listener(|this, _: &shortcuts::ShowShortcuts, _, cx| this.open_shortcuts(cx)))
             .relative()
@@ -25950,7 +26004,7 @@ fn parse_model_spec_loose(raw: &str) -> ModelSpec {
         return found;
     }
     match low.as_str() {
-        "opus" => return ModelSpec::opus_5_5(),
+        "opus" => return ModelSpec::opus(),
         "fable" => return ModelSpec::fable_5_2(),
         "sonnet" => return ModelSpec::sonnet(),
         "haiku" => return ModelSpec::haiku_5_5(),
@@ -27359,7 +27413,7 @@ mod tests {
             &mut node,
             &json!({
                 "preset": "diff-reviewer",
-                "model": "Claude Opus 5.5",
+                "model": "Claude Opus 5.6",
                 "effort": "high",
                 "trigger": "on_delegate",
                 "min_workers": 1,
@@ -27369,7 +27423,7 @@ mod tests {
         );
         assert_eq!(node.role, "Diff Reviewer");
         assert_eq!(node.kind, AgentRoleKind::Reviewer);
-        assert_eq!(node.model.display_name, "Claude Opus 5.5");
+        assert_eq!(node.model.display_name, "Claude Opus 5.6");
         assert_eq!(node.effort, EffortLevel::High);
         assert_eq!(node.trigger, HandoffTrigger::OnDelegate);
         assert_eq!(node.sandbox, SandboxMode::ReadOnly);

@@ -132,7 +132,7 @@ void main() {
     final snap = cloneMap(fixture('snapshot_approval'));
     final a = (snap['active_session'] as Map<String, dynamic>)['pending_approval'] as Map<String, dynamic>;
     a['dangerous'] = false;
-    a['origin'] = 'Claude Opus 5.5';
+    a['origin'] = 'Claude Opus 5.6';
     a['title'] = 'Run the build';
     a['command'] = 'cd C:/repo/demo\ncargo build --release --target x86_64-pc-windows-msvc\n'
         'cargo test --workspace -- --nocapture\nnpm run lint -- --max-warnings 0\n'
@@ -366,6 +366,54 @@ void main() {
     await t.drag(find.byType(Scrollable).last, const Offset(0, -800));
     await settle(t);
     await _shot(t, 'settings_scrolled');
+    await rig.shutdown(t);
+  });
+
+  testWidgets('new desktop: table, research plan, check, task, suggestion', (t) async {
+    final snap = cloneMap(fixture('snapshot_idle'));
+    final active = snap['active_session'] as Map<String, dynamic>;
+    active.addAll({
+      'mode': 'research',
+      'suggestion': 'Start with the first two',
+      'side_tasks': [
+        {'id': 't', 'title': 'Fix the flaky login test', 'why': 'It fails one time in ten'},
+      ],
+      'check': {'state': 'passed', 'command': 'npm test', 'headline': '128 tests passed', 'stale': false},
+      'entries': [
+        {'kind': 'prompt', 'id': 'p', 'text': 'Which database fits best?', 'time': '14:00'},
+        {
+          'kind': 'turn', 'id': 'a', 'role': 'Orchestrator', 'model': 'Claude Opus 5.6', 'provider': 'claude', 'streaming': false,
+          'tools': [],
+          'body': 'Here is how they compare:\n\n| Database | Best at | Price |\n|---|---|--:|\n| Postgres | Almost everything | \$0 |\n| SQLite | One machine | \$0 |\n\n'
+              '```mu_research_plan\n{"summary":"Settles which one to use.","angles":[{"title":"Speed under load","task":"Compare published benchmarks for many writers."},{"title":"Cost to run","task":"Find hosting prices for each."}]}\n```',
+        },
+      ],
+    });
+    final rig = await open(t, '', snapshot: snap);
+    await _shot(t, 'new_desktop');
+    await rig.shutdown(t);
+  });
+
+  testWidgets('home: a started session, a chat, a usage warning', (t) async {
+    final snap = cloneMap(fixture('snapshot_idle'));
+    Map<String, dynamic> s(String id, String title, Map<String, dynamic> more) => {
+          'id': id, 'title': title, 'project': 'shop', 'branch': 'main', 'running': false, 'status': 'idle',
+          'updated_at': '2026-01-01T12:00:00Z', 'pinned': false, 'archived': false, 'needs_input': false,
+          'chat': false, 'mode': 'build', ...more,
+        };
+    snap['sessions'] = [
+      s('a', 'New checkout page', {}),
+      s('b', 'Fix the flaky login test', {'parent_id': 'a'}),
+      s('c', 'Names for a cat', {'chat': true, 'mode': 'chat', 'project': '', 'branch': ''}),
+      s('d', 'Which database', {'mode': 'research'}),
+    ];
+    snap['quotas'] = {
+      'pace': [
+        {'name': 'Claude', 'limit': 'weekly', 'reset': 'Sat 14:00', 'runs_out': 'Thu 09:00'},
+      ],
+    };
+    final rig = await open(t, '', snapshot: snap, session: false);
+    await _shot(t, 'home_new');
     await rig.shutdown(t);
   });
 

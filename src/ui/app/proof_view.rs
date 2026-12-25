@@ -1,6 +1,7 @@
 //! "Check the work": mu runs the project's own tests and shows what came out beside the changes.
 
 use super::*;
+use super::remote_wire::{CheckWire, head_str};
 use crate::proof::{self, Outcome};
 use crate::ui::a11y::a11y_button;
 use crate::ui::primitives::{ButtonVariant, action_button};
@@ -69,6 +70,28 @@ impl Proofs {
         if local_address(url).is_some() {
             self.pages.insert(sid.to_string(), url.to_string());
         }
+    }
+
+    /// The session's check as the phone shows it.
+    pub(super) fn wire(&self, sid: &str) -> Option<CheckWire> {
+        let c = self.checks.get(sid)?;
+        let (state, headline) = match &c.phase {
+            Phase::Running => ("running", ""),
+            Phase::Done(o) => (if o.passed { "passed" } else { "failed" }, o.headline.as_str()),
+            Phase::Broken(why) => ("broken", why.as_str()),
+        };
+        Some(CheckWire {
+            state,
+            command: head_str(&c.command, 1024).to_string(),
+            headline: head_str(headline, 2048).to_string(),
+            stale: c.stale,
+        })
+    }
+
+    /// Whether the session has a check, and whether it is running now.
+    pub(super) fn status(&self, sid: &str) -> (bool, bool) {
+        let c = self.checks.get(sid);
+        (c.is_some(), c.is_some_and(|c| matches!(c.phase, Phase::Running)))
     }
 
     /// Everything the card shows, for the panel's redraw check.
@@ -152,7 +175,7 @@ impl MuApp {
         cx.notify();
     }
 
-    fn start_check(&mut self, sid: &str, cx: &mut Context<Self>) -> Result<(), String> {
+    pub(super) fn start_check(&mut self, sid: &str, cx: &mut Context<Self>) -> Result<(), String> {
         let sess = if self.active_session().id == sid { Some(self.active_session()) } else { self.session_by_id(sid) };
         let sess = sess.filter(|s| s.has_folder()).ok_or("A check needs a project folder")?;
         let dir = PathBuf::from(&sess.working_dir);
@@ -165,6 +188,7 @@ impl MuApp {
         let (cancel, rx) = watch::channel(false);
         self.proofs.last_id += 1;
         let id = self.proofs.last_id;
+        self.remote_tracker.mark_dirty();
         let Some((run_dir, command)) = found else {
             let phase = Phase::Broken("No tests found in this project. To choose what runs, type /check with and your command, like /check with npm test".into());
             self.proofs.checks.insert(sid.to_string(), Check { id, command: String::new(), phase, seen, stale: false, picture: None, open: false, cancel });
@@ -235,6 +259,7 @@ impl MuApp {
                 Ok(o) => Phase::Done(o),
                 Err(e) => Phase::Broken(e),
             };
+            self.remote_tracker.mark_dirty();
         }
         if let Some(passed) = passed
             && self.config.safety.desktop_notifications
@@ -254,6 +279,7 @@ impl MuApp {
         if let Some(c) = self.proofs.checks.get_mut(sid) {
             // Nothing left to compare after a commit.
             c.stale = !same && !clean;
+            self.remote_tracker.mark_dirty();
         }
         if finished && !clean && !same && self.proofs.auto(&dir) {
             let _ = self.start_check(sid, cx);
@@ -286,12 +312,19 @@ impl MuApp {
             a11y_button(action_button(id, p, variant, label, px(11.), crate::ui::palette::corner(5.)), p.signal, label, interactive)
         };
         let auto = self.proofs.auto(&sess.working_dir);
-        let auto_row = a11y_button(div().id("check-auto"), p.signal, "Check each time the agent finishes", interactive)
+        let tip = |text: &'static str| {
+            move |window: &mut Window, cx: &mut gpui_kit::App| gpui_kit::component::tooltip::Tooltip::new(text).build(window, cx)
+        };
+        let auto_box = a11y_button(div().id("check-auto"), p.signal, "Check each time the agent finishes", interactive)
             .aria_expanded(auto)
+            .flex_shrink_0()
+            .h_full()
+            .px_1()
             .flex()
             .items_center()
             .gap_1p5()
             .cursor_pointer()
+            .tooltip(tip("Check each time the agent finishes"))
             .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
             .on_click(cx.listener(move |this, _, _, cx| {
                 let dir = this.active_session().working_dir.clone();
@@ -313,15 +346,17 @@ impl MuApp {
                     .justify_center()
                     .when(auto, |d| d.child(svg().path("icons/check.svg").size(px(9.)).text_color(p.ink_1))),
             )
-            .child(div().text_size(px(10.5)).text_color(p.ink_3).child("Check each time the agent finishes"));
+            .child(div().text_size(px(10.5)).text_color(p.ink_3).child("Auto"));
 
         let start = |label| {
             button("check-work", ButtonVariant::Secondary, label)
+                .flex_1()
+                .tooltip(tip("Runs this project's own tests"))
                 .on_click(cx.listener(|this, _, _, cx| this.check_active_work(cx)))
         };
+        let actions = div().flex().items_center().gap_1p5();
         let body = match check {
-            None => div().flex().flex_col().gap_1p5().child(start("Check the work").w_full())
-                .child(div().text_size(px(10.5)).text_color(p.ink_3).child("Runs this project's own tests.")),
+            None => div().child(actions.child(start("Check the work")).child(auto_box)),
             Some(c) => {
                 let (icon, ink, title, detail): (_, _, &str, String) = match &c.phase {
                     Phase::Running => ("icons/refresh-cw.svg", p.ink_3, "Checking", c.command.clone()),
@@ -373,22 +408,22 @@ impl MuApp {
                     })
                     .when(c.stale, |d| d.child(div().text_size(px(10.5)).text_color(p.ink_3).child("Files changed since this check.")))
                     .child(if running {
-                        button("check-stop", ButtonVariant::Secondary, "Stop").w_full().on_click(cx.listener(|this, _, _, cx| {
+                        actions.child(button("check-stop", ButtonVariant::Secondary, "Stop").flex_1().on_click(cx.listener(|this, _, _, cx| {
                             let sid = this.active_session().id.clone();
                             if let Some(c) = this.proofs.checks.get(&sid) {
                                 let _ = c.cancel.send(true);
                             }
                             cx.notify();
-                        }))
+                        })))
                     } else {
-                        div().id("check-actions").flex().gap_1p5().child(start("Check again").flex_1()).when(failed, |d| {
+                        actions.child(start("Check again")).when(failed, |d| {
                             d.child(
                                 button("check-fix", ButtonVariant::AccentSoft, "Ask to fix")
                                     .flex_1()
                                     .on_click(cx.listener(|this, _, _, cx| this.fix_failed_check(cx))),
                             )
                         })
-                    })
+                    }.child(auto_box))
                     .when(open, |d| {
                         d.child(
                             div()
@@ -422,7 +457,7 @@ impl MuApp {
                     })
             }
         };
-        Some(body.pt_2().border_t_1().border_color(p.line).child(auto_row).into_any_element())
+        Some(body.pt_2().border_t_1().border_color(p.line).into_any_element())
     }
 }
 

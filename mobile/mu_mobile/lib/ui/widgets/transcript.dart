@@ -6,6 +6,7 @@ import '../../state/session_store.dart';
 import '../core_scope.dart';
 import '../errors.dart';
 import '../material.dart';
+import '../motion.dart';
 import '../theme.dart';
 import 'common.dart';
 import 'entry_rows.dart';
@@ -104,6 +105,9 @@ class Transcript extends StatefulWidget {
 class TranscriptState extends State<Transcript> {
   final ScrollController _sc = ScrollController();
   final ValueNotifier<bool> _showLatest = ValueNotifier(false);
+
+  /// Shown while the user scrolls back, gone when they turn round.
+  final ValueNotifier<bool> _showPrevious = ValueNotifier(false);
   late SessionStore _store;
   bool _init = false;
   bool _follow = true;
@@ -133,6 +137,7 @@ class TranscriptState extends State<Transcript> {
     }
     _sc.dispose();
     _showLatest.dispose();
+    _showPrevious.dispose();
     super.dispose();
   }
 
@@ -142,6 +147,7 @@ class TranscriptState extends State<Transcript> {
 
   void _sessionChanged() {
     _follow = true;
+    _known = null;
     stick();
   }
 
@@ -169,6 +175,7 @@ class TranscriptState extends State<Transcript> {
         }
       }
       _showLatest.value = false;
+      _showPrevious.value = false;
     });
   }
 
@@ -180,6 +187,7 @@ class TranscriptState extends State<Transcript> {
     final bottom = _atBottom(m);
     if (n is UserScrollNotification) {
       if (n.direction == ScrollDirection.forward) _follow = false; // moving toward older content
+      if (n.direction != ScrollDirection.idle) _showPrevious.value = n.direction == ScrollDirection.forward && !bottom && _above() != null;
       if (n.direction == ScrollDirection.idle && bottom) _follow = true;
     } else if (n is ScrollUpdateNotification && n.dragDetails != null && !bottom) {
       _follow = false;
@@ -188,6 +196,7 @@ class TranscriptState extends State<Transcript> {
     }
     final show = !bottom && !_follow;
     if (_showLatest.value != show) _showLatest.value = show;
+    if (!show || m.pixels <= m.minScrollExtent) _showPrevious.value = false;
     return false;
   }
 
@@ -205,9 +214,53 @@ class TranscriptState extends State<Transcript> {
     if (reduce) {
       _sc.jumpTo(_sc.position.maxScrollExtent);
     } else {
-      await _sc.animateTo(_sc.position.maxScrollExtent, duration: MuMotion.slow, curve: MuMotion.out);
+      await _sc.animateTo(_sc.position.maxScrollExtent, duration: MuMotion.slow, curve: kSettle);
     }
     stick();
+  }
+
+  /// The nearest of the user's messages that starts above the top edge, among the rows that are laid out.
+  RenderBox? _above() {
+    final list = context.findRenderObject();
+    if (list is! RenderBox) return null;
+    RenderBox? best;
+    var at = double.negativeInfinity;
+    void visit(Element e) {
+      final w = e.widget;
+      if (w is EntryRow) {
+        final box = e.findRenderObject();
+        if (w.entry is PromptEntry && box is RenderBox && box.attached && box.hasSize) {
+          final y = box.localToGlobal(Offset.zero, ancestor: list).dy;
+          if (y < -4 && y > at) (best, at) = (box, y);
+        }
+        return;
+      }
+      e.visitChildElements(visit);
+    }
+
+    context.visitChildElements(visit);
+    return best;
+  }
+
+  Future<void> _toPrevious() async {
+    // Rows far above are not laid out yet: page up until one of the user's messages is.
+    for (var i = 0; i < 200 && _sc.hasClients; i++) {
+      final box = _above();
+      if (box != null) {
+        // ignore: use_build_context_synchronously
+        final top = box.localToGlobal(Offset.zero, ancestor: context.findRenderObject()).dy;
+        final to = (_sc.offset + top - 52).clamp(_sc.position.minScrollExtent, _sc.position.maxScrollExtent);
+        await _sc.animateTo(to, duration: MuMotion.d(context, MuMotion.slow), curve: kSettle);
+        if (mounted) _showPrevious.value = _above() != null;
+        return;
+      }
+      final p = _sc.position;
+      if (p.pixels <= p.minScrollExtent) break;
+      _sc.jumpTo((p.pixels - p.viewportDimension * 0.9).clamp(p.minScrollExtent, p.maxScrollExtent));
+      await WidgetsBinding.instance.endOfFrame;
+      if (!mounted) return;
+    }
+    if (mounted) _showPrevious.value = false;
   }
 
   Future<void> _loadOlder() async {
@@ -227,6 +280,10 @@ class TranscriptState extends State<Transcript> {
   final Map<String, (Object, Widget)> _cache = {};
   bool _light = MuColors.isLight;
 
+  /// Keys already in the chat; null right after opening one. Only rows added at the end after that animate in.
+  Set<String>? _known;
+  final Set<String> _fresh = {};
+
   Widget _rowFor(TranscriptItem it) {
     final Object payload = it.workers ?? it.entry!;
     final hit = _cache[it.key];
@@ -238,10 +295,11 @@ class TranscriptState extends State<Transcript> {
     }
     final w = it.workers;
     final Widget built = w != null
-        ? WorkersStrip(w, key: ValueKey(it.key))
-        : EntryRow(it.entry!, key: ValueKey(it.key));
-    _cache[it.key] = (payload, built);
-    return built;
+        ? WorkersStrip(w)
+        : EntryRow(it.entry!);
+    final row = MuEnter(key: ValueKey(it.key), animate: _fresh.remove(it.key), child: built);
+    _cache[it.key] = (payload, row);
+    return row;
   }
 
   @override
@@ -263,6 +321,16 @@ class TranscriptState extends State<Transcript> {
               _pivot = items[at].key;
             }
             final pivot = index[_pivot]!;
+            final known = _known;
+            if (known != null) {
+              _fresh.clear();
+              for (var i = items.length - 1; i >= 0 && !known.contains(items[i].key); i--) {
+                _fresh.add(items[i].key);
+              }
+              // A whole chat that changed at once is not news.
+              if (_fresh.length > 4) _fresh.clear();
+            }
+            _known = index.keys.toSet();
             int? indexOf(Key k) => k is ValueKey<String> ? index[k.value] : null;
             _cache.removeWhere((k, _) => !index.containsKey(k) || _light != MuColors.isLight);
             _light = MuColors.isLight;
@@ -305,36 +373,51 @@ class TranscriptState extends State<Transcript> {
             );
           },
         ),
+        // Text fades out towards the header and the message box instead of being cut.
+        const _Edge(top: true),
+        const _Edge(top: false),
         Positioned(
           left: 0,
           right: 0,
-          bottom: MuSpace.x3,
-          child: ValueListenableBuilder<bool>(
-            valueListenable: _showLatest,
-            builder: (context, show, _) => IgnorePointer(
-              ignoring: !show,
-              child: AnimatedOpacity(
-                opacity: show ? 1 : 0,
-                duration: MuMotion.d(context, MuMotion.base),
-                child: Center(
-                  child: Pressable(
-                    radius: 99,
-                    onTap: show ? _toLatest : null,
-                    semanticLabel: 'Jump to latest message',
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: MuSpace.x4, vertical: MuSpace.x2),
-                      decoration: muSurface(MuLevel.floating, radius: 99),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(Icons.arrow_downward_rounded, size: 16, color: MuColors.signal),
-                          const SizedBox(width: 6),
-                          Text('Latest', style: MuText.label),
-                        ],
-                      ),
-                    ),
-                  ),
+          top: MuSpace.x2,
+          child: _Float(
+            show: _showPrevious,
+            alignment: Alignment.topCenter,
+            child: Pressable(
+              radius: 99,
+              onTap: _toPrevious,
+              semanticLabel: 'Go to your previous message',
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: MuSpace.x4, vertical: MuSpace.x2),
+                decoration: muSurface(MuLevel.floating, radius: 99),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.keyboard_arrow_up_rounded, size: 16, color: MuColors.ink1),
+                    const SizedBox(width: 6),
+                    Text('Previous message', style: MuText.label),
+                  ],
                 ),
+              ),
+            ),
+          ),
+        ),
+        Positioned(
+          left: 0,
+          right: 0,
+          bottom: MuSpace.x2,
+          child: _Float(
+            show: _showLatest,
+            alignment: Alignment.bottomCenter,
+            child: Pressable(
+              radius: 99,
+              onTap: _toLatest,
+              semanticLabel: 'Jump to latest message',
+              child: Container(
+                width: 40,
+                height: 40,
+                decoration: muSurface(MuLevel.floating, radius: 99),
+                child: Icon(Icons.arrow_downward_rounded, size: 20, color: MuColors.ink1),
               ),
             ),
           ),
@@ -342,6 +425,63 @@ class TranscriptState extends State<Transcript> {
       ],
     );
   }
+}
+
+/// A soft edge between the chat and what lies above or below it.
+class _Edge extends StatelessWidget {
+  const _Edge({required this.top});
+  final bool top;
+
+  @override
+  Widget build(BuildContext context) => Positioned(
+        left: 0,
+        right: 0,
+        top: top ? 0 : null,
+        bottom: top ? null : 0,
+        height: 20,
+        child: IgnorePointer(
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: top ? Alignment.topCenter : Alignment.bottomCenter,
+                end: top ? Alignment.bottomCenter : Alignment.topCenter,
+                colors: [MuColors.bg0, MuColors.bg0.withValues(alpha: 0)],
+              ),
+            ),
+          ),
+        ),
+      );
+}
+
+/// A button over the chat that grows in and fades out. Hidden, it takes no taps and is not read out.
+class _Float extends StatelessWidget {
+  const _Float({required this.show, required this.alignment, required this.child});
+  final ValueNotifier<bool> show;
+  final Alignment alignment;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder<bool>(
+        valueListenable: show,
+        child: child,
+        builder: (context, on, child) => IgnorePointer(
+          ignoring: !on,
+          child: ExcludeSemantics(
+            excluding: !on,
+            child: AnimatedOpacity(
+              opacity: on ? 1 : 0,
+              duration: MuMotion.d(context, MuMotion.page),
+              child: AnimatedScale(
+                scale: on ? 1 : 0.87,
+                alignment: alignment,
+                duration: MuMotion.d(context, MuMotion.base),
+                curve: MuMotion.out,
+                child: Center(child: child),
+              ),
+            ),
+          ),
+        ),
+      );
 }
 
 class _Empty extends StatelessWidget {

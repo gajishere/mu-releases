@@ -1327,7 +1327,7 @@ mod tests {
         let mut sess = Session::new_blank(
             r"C:\My Code\mu".into(),
             "main".into(),
-            vec![make_lead(ModelSpec::opus_5_5())],
+            vec![make_lead(ModelSpec::opus())],
             1,
         );
         sess.id = "sess-test".into();
@@ -1341,7 +1341,7 @@ mod tests {
     fn fresh_session_turn_one_returns_none() {
         let cfg = cfg_native_agy();
         let sess = make_session(vec![make_prompt("p1", "hello")], SessionMemory::default());
-        assert!(plan_lead_switch_handoff(&sess, &make_lead(ModelSpec::opus_5_5()), &cfg, Some("p1")).is_none());
+        assert!(plan_lead_switch_handoff(&sess, &make_lead(ModelSpec::opus()), &cfg, Some("p1")).is_none());
     }
 
     #[test]
@@ -1352,18 +1352,18 @@ mod tests {
         mem.record_lead_turn(
             LeadBackend::Claude,
             Provider::Anthropic,
-            ModelSpec::opus_5_5().display_name,
-            ModelSpec::opus_5_5().cli_model_id,
+            ModelSpec::opus().display_name,
+            ModelSpec::opus().cli_model_id,
             None,
             2,
         );
         let entries = vec![
             make_prompt("p1", "hi"),
-            make_turn("lead", "Project Lead", AgentRoleKind::Lead, ModelSpec::opus_5_5(), "hello", vec![]),
+            make_turn("lead", "Project Lead", AgentRoleKind::Lead, ModelSpec::opus(), "hello", vec![]),
             make_prompt("p2", "next"),
         ];
         let sess = make_session(entries, mem);
-        assert!(plan_lead_switch_handoff(&sess, &make_lead(ModelSpec::opus_5_5()), &cfg, Some("p2")).is_none());
+        assert!(plan_lead_switch_handoff(&sess, &make_lead(ModelSpec::opus()), &cfg, Some("p2")).is_none());
         assert!(plan_lead_switch_handoff(&sess, &make_lead(ModelSpec::sonnet()), &cfg, Some("p2")).is_none());
 
         // Agy Neon -> Agy Carbon
@@ -1419,7 +1419,7 @@ mod tests {
         mem.record_lead_turn(
             LeadBackend::Claude,
             Provider::Anthropic,
-            "Claude Opus 5.5".into(),
+            "Claude Opus 5.6".into(),
             "opus".into(),
             None,
             2,
@@ -1431,7 +1431,7 @@ mod tests {
                     "lead",
                     "Project Lead",
                     AgentRoleKind::Lead,
-                    ModelSpec::opus_5_5(),
+                    ModelSpec::opus(),
                     "Updated token refresh.\n```mu_delegate\n{\"tasks\":[]}\n```\nDone.",
                     vec![make_tool("Edit", "src/auth.rs", 12, 3)],
                 ),
@@ -1512,7 +1512,7 @@ mod tests {
             mem_pi,
         );
         let plan_claude =
-            plan_lead_switch_handoff(&sess_pi, &make_lead(ModelSpec::opus_5_5()), &cfg, Some("p2"))
+            plan_lead_switch_handoff(&sess_pi, &make_lead(ModelSpec::opus()), &cfg, Some("p2"))
                 .expect("Pi -> Claude should handoff");
         assert_eq!(plan_claude.mode, HandoffMode::Full);
         assert_eq!(plan_claude.to_backend, LeadBackend::Claude);
@@ -1527,7 +1527,7 @@ mod tests {
         mem.record_lead_turn(
             LeadBackend::Claude,
             Provider::Anthropic,
-            "Claude Opus 5.5".into(),
+            "Claude Opus 5.6".into(),
             "opus".into(),
             None,
             2,
@@ -1542,20 +1542,20 @@ mod tests {
         );
         let entries = vec![
             make_prompt("p1", "claude prompt"),
-            make_turn("l1", "Project Lead", AgentRoleKind::Lead, ModelSpec::opus_5_5(), "claude answer", vec![]),
+            make_turn("l1", "Project Lead", AgentRoleKind::Lead, ModelSpec::opus(), "claude answer", vec![]),
             make_prompt("p2", "agy prompt"),
             make_turn("l2", "Project Lead", AgentRoleKind::Lead, gemini_neon(), "agy answer", vec![]),
             make_prompt("p3", "back to claude"),
         ];
         let sess = make_session(entries, mem);
-        let plan = plan_lead_switch_handoff(&sess, &make_lead(ModelSpec::opus_5_5()), &cfg, Some("p3"))
+        let plan = plan_lead_switch_handoff(&sess, &make_lead(ModelSpec::opus()), &cfg, Some("p3"))
             .expect("round-trip should produce delta");
         assert_eq!(plan.mode, HandoffMode::Delta);
         assert!(plan.transcript_block.contains("agy prompt"));
         assert!(plan.transcript_block.contains("agy answer"));
         assert!(!plan.transcript_block.contains("claude prompt"));
         assert!(!plan.transcript_block.contains("claude answer"));
-        assert!(plan.notice_text.starts_with("Caught up Claude Opus 5.5"));
+        assert!(plan.notice_text.starts_with("Caught up Claude Opus 5.6"));
     }
 
     #[test]
@@ -1567,7 +1567,7 @@ mod tests {
         mem.record_lead_turn(
             LeadBackend::Claude,
             Provider::Anthropic,
-            "Claude Opus 5.5".into(),
+            "Claude Opus 5.6".into(),
             "opus".into(),
             None,
             2,
@@ -1582,7 +1582,7 @@ mod tests {
         );
         let entries = vec![
             make_prompt("p1", "claude task"),
-            make_turn("l1", "Project Lead", AgentRoleKind::Lead, ModelSpec::opus_5_5(), "claude reply", vec![]),
+            make_turn("l1", "Project Lead", AgentRoleKind::Lead, ModelSpec::opus(), "claude reply", vec![]),
             make_prompt("p2", "agy task"),
             make_turn("l2", "Project Lead", AgentRoleKind::Lead, gemini_neon(), "agy reply", vec![]),
             make_prompt("p3", "codex task"),
@@ -1604,12 +1604,12 @@ mod tests {
 
         let base_entries = vec![
             make_prompt("p1", "old claude prompt"),
-            make_turn("l1", "Project Lead", AgentRoleKind::Lead, ModelSpec::opus_5_5(), "old claude reply", vec![]),
+            make_turn("l1", "Project Lead", AgentRoleKind::Lead, ModelSpec::opus(), "old claude reply", vec![]),
             make_prompt("p2", "follow up"),
         ];
         let sess = make_session(base_entries.clone(), mem.clone());
         // Staying on Claude -> None
-        assert!(plan_lead_switch_handoff(&sess, &make_lead(ModelSpec::opus_5_5()), &cfg, Some("p2")).is_none());
+        assert!(plan_lead_switch_handoff(&sess, &make_lead(ModelSpec::opus()), &cfg, Some("p2")).is_none());
 
         // Switching to Agy -> Full with Claude provenance
         let full = plan_lead_switch_handoff(&sess, &make_lead(gemini_neon()), &cfg, Some("p2"))
@@ -1625,7 +1625,7 @@ mod tests {
         entries2.push(make_turn("l2", "Project Lead", AgentRoleKind::Lead, gemini_neon(), "agy handled this", vec![]));
         entries2.push(make_prompt("p3", "back to claude"));
         let sess2 = make_session(entries2, mem2);
-        let delta = plan_lead_switch_handoff(&sess2, &make_lead(ModelSpec::opus_5_5()), &cfg, Some("p3"))
+        let delta = plan_lead_switch_handoff(&sess2, &make_lead(ModelSpec::opus()), &cfg, Some("p3"))
             .expect("legacy return to Claude should be Delta");
         assert_eq!(delta.mode, HandoffMode::Delta);
         assert!(delta.transcript_block.contains("agy handled this"));
@@ -1640,14 +1640,14 @@ mod tests {
         mem.record_lead_turn(
             LeadBackend::Claude,
             Provider::Anthropic,
-            "Claude Opus 5.5".into(),
+            "Claude Opus 5.6".into(),
             "opus".into(),
             None,
             2,
         );
         let entries = vec![
             make_prompt("p1", "edit"),
-            make_turn("l1", "Project Lead", AgentRoleKind::Lead, ModelSpec::opus_5_5(), "edited", vec![]),
+            make_turn("l1", "Project Lead", AgentRoleKind::Lead, ModelSpec::opus(), "edited", vec![]),
             make_turn(
                 &delegated_worker_id("l1", 0, 0),
                 "Worker",
@@ -1661,7 +1661,7 @@ mod tests {
             make_queued_prompt("p3", "another queued"),
         ];
         let sess = make_session(entries, mem);
-        assert!(plan_lead_switch_handoff(&sess, &make_lead(ModelSpec::opus_5_5()), &cfg, None).is_none());
+        assert!(plan_lead_switch_handoff(&sess, &make_lead(ModelSpec::opus()), &cfg, None).is_none());
     }
 
     /// A run stopped while still thinking leaves only the user's message behind, and the CLI may
@@ -1671,7 +1671,7 @@ mod tests {
         let cfg = cfg_native_agy();
         let stopped = || FlightEntry::SystemNote { text: "Run stopped by user.".into(), is_error: false };
         let backends: [(LeadBackend, ModelSpec, fn(&mut SessionMemory)); 3] = [
-            (LeadBackend::Claude, ModelSpec::opus_5_5(), |m| m.claude_session_id = Some("c1".into())),
+            (LeadBackend::Claude, ModelSpec::opus(), |m| m.claude_session_id = Some("c1".into())),
             (LeadBackend::Codex, gpt_model(), |m| m.codex_thread_id = Some("t1".into())),
             (LeadBackend::Agy, gemini_neon(), |m| m.agy_conversation_id = Some("a1".into())),
         ];
@@ -1701,7 +1701,7 @@ mod tests {
         // The very first message, stopped before the CLI even reported a conversation id.
         let first = vec![make_prompt("p1", "build a clock"), stopped(), make_prompt("p2", "Continue")];
         let plan = plan_lead_switch_handoff(
-            &make_session(first, SessionMemory::default()), &make_lead(ModelSpec::opus_5_5()), &cfg, Some("p2"),
+            &make_session(first, SessionMemory::default()), &make_lead(ModelSpec::opus()), &cfg, Some("p2"),
         ).expect("attached");
         assert!(plan.transcript_block.contains("build a clock"));
     }
@@ -1716,7 +1716,7 @@ mod tests {
         let sess_clear = make_session(
             vec![
                 make_prompt("p1", "old"),
-                make_turn("l1", "Project Lead", AgentRoleKind::Lead, ModelSpec::opus_5_5(), "old reply", vec![]),
+                make_turn("l1", "Project Lead", AgentRoleKind::Lead, ModelSpec::opus(), "old reply", vec![]),
                 FlightEntry::SystemNote { text: "Conversation memory reset.".into(), is_error: false },
                 make_prompt("p2", "fresh"),
             ],
@@ -1731,7 +1731,7 @@ mod tests {
         mem_compact.record_lead_turn(
             LeadBackend::Claude,
             Provider::Anthropic,
-            "Claude Opus 5.5".into(),
+            "Claude Opus 5.6".into(),
             "opus".into(),
             None,
             5,
@@ -1739,10 +1739,10 @@ mod tests {
         let sess_compact = make_session(
             vec![
                 make_prompt("p0", "ancient"),
-                make_turn("l0", "Project Lead", AgentRoleKind::Lead, ModelSpec::opus_5_5(), "ancient reply", vec![]),
+                make_turn("l0", "Project Lead", AgentRoleKind::Lead, ModelSpec::opus(), "ancient reply", vec![]),
                 FlightEntry::SystemNote { text: "Context compacted (Balanced · kept 2 milestones).\n- User: ancient".into(), is_error: false },
                 make_prompt("p1", "after compact"),
-                make_turn("l1", "Project Lead", AgentRoleKind::Lead, ModelSpec::opus_5_5(), "post compact answer", vec![]),
+                make_turn("l1", "Project Lead", AgentRoleKind::Lead, ModelSpec::opus(), "post compact answer", vec![]),
                 make_prompt("p2", "switch to agy"),
             ],
             mem_compact,
@@ -1757,12 +1757,12 @@ mod tests {
         let sess_fork = make_session(
             vec![
                 make_prompt("p1", "before fork"),
-                make_turn("l1", "Project Lead", AgentRoleKind::Lead, ModelSpec::opus_5_5(), "fork context", vec![]),
+                make_turn("l1", "Project Lead", AgentRoleKind::Lead, ModelSpec::opus(), "fork context", vec![]),
                 make_prompt("p2", "after fork"),
             ],
             SessionMemory::default(),
         );
-        let plan_fork = plan_lead_switch_handoff(&sess_fork, &make_lead(ModelSpec::opus_5_5()), &cfg, Some("p2"))
+        let plan_fork = plan_lead_switch_handoff(&sess_fork, &make_lead(ModelSpec::opus()), &cfg, Some("p2"))
             .expect("fork should trigger Full handoff");
         assert_eq!(plan_fork.mode, HandoffMode::Full);
 
@@ -1770,7 +1770,7 @@ mod tests {
         let sess_retry = make_session(
             vec![
                 make_prompt("p1", "first try"),
-                make_turn("l1", "Project Lead", AgentRoleKind::Lead, ModelSpec::opus_5_5(), "", vec![]),
+                make_turn("l1", "Project Lead", AgentRoleKind::Lead, ModelSpec::opus(), "", vec![]),
                 FlightEntry::SystemNote { text: "Network timeout".into(), is_error: true },
                 make_prompt("p2", "retry"),
             ],
@@ -1791,7 +1791,7 @@ mod tests {
                 &format!("l{i}"),
                 "Project Lead",
                 AgentRoleKind::Lead,
-                ModelSpec::opus_5_5(),
+                ModelSpec::opus(),
                 &format!("assistant reply {i}\n\n{}", "a".repeat(2500)),
                 vec![make_tool("Read", &format!("src/file_{i}.rs"), 0, 0)],
             ));
@@ -1974,7 +1974,7 @@ mod tests {
                         &format!("rl{i}"),
                         "Project Lead",
                         AgentRoleKind::Lead,
-                        ModelSpec::opus_5_5(),
+                        ModelSpec::opus(),
                         &"r".repeat(2775),
                         vec![],
                     )
@@ -2072,7 +2072,7 @@ mod tests {
                     &format!("l{i}"),
                     "Project Lead",
                     AgentRoleKind::Lead,
-                    ModelSpec::opus_5_5(),
+                    ModelSpec::opus(),
                     &format!("reply {i} {}", "r".repeat(2500)),
                     vec![],
                 ));
@@ -2151,7 +2151,7 @@ mod tests {
             ],
             SessionMemory::default(),
         );
-        let plan = plan_lead_switch_handoff(&sess, &make_lead(ModelSpec::opus_5_5()), &pi_cfg, Some("p2"))
+        let plan = plan_lead_switch_handoff(&sess, &make_lead(ModelSpec::opus()), &pi_cfg, Some("p2"))
             .expect("forked session should trigger full handoff");
         assert_eq!(plan.mode, HandoffMode::Full);
         assert_eq!(plan.prior_providers.len(), 1);

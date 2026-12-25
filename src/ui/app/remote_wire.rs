@@ -55,6 +55,19 @@ pub(super) struct RemoteSnapshotCtx<'a> {
     /// Held follow-ups of the shown session.
     pub held: &'a [HeldWire],
     pub actions: ActionsWire,
+    /// The suggested reply of the shown session, if one should show.
+    pub suggestion: Option<&'a str>,
+    /// The shown session's "Check the work", if it was ever run.
+    pub check: Option<&'a CheckWire>,
+}
+
+#[derive(Serialize)]
+pub(super) struct CheckWire {
+    /// `"running" | "passed" | "failed" | "broken"`.
+    pub state: &'static str,
+    pub command: String,
+    pub headline: String,
+    pub stale: bool,
 }
 
 #[derive(Serialize)]
@@ -71,6 +84,7 @@ pub(super) struct ActionsWire {
     pub review: bool,
     pub retry: bool,
     pub execute_plan: bool,
+    pub check: bool,
 }
 
 fn no_question(_: &str) -> Option<String> {
@@ -92,6 +106,8 @@ impl RemoteSnapshotCtx<'_> {
             needs_you: "[]",
             held: &[],
             actions: ActionsWire::default(),
+            suggestion: None,
+            check: None,
         }
     }
 }

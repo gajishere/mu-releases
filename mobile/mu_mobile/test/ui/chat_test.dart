@@ -5,7 +5,9 @@ import 'package:mu_mobile/ui/markdown/markdown_view.dart';
 import 'package:mu_mobile/ui/widgets/common.dart';
 import 'package:mu_mobile/ui/widgets/pressable.dart';
 import 'package:mu_mobile/ui/widgets/composer.dart';
+import 'package:mu_mobile/ui/widgets/checklist_card.dart';
 import 'package:mu_mobile/ui/widgets/entry_rows.dart';
+import 'package:mu_mobile/ui/widgets/session_drawer.dart';
 
 import 'support/harness.dart';
 
@@ -30,7 +32,7 @@ void main() {
     await pumpApp(t, rig);
     await rig.connect(t, fixture('snapshot_running'));
     expect(find.text('Refactor settings page'), findsOneWidget);
-    expect(find.textContaining('Claude Opus 5.5'), findsWidgets); // model chain + turn header
+    expect(find.textContaining('Claude Opus 5.6'), findsWidgets); // model chain + turn header
     expect(find.textContaining('Waiting for workers'), findsOneWidget); // the one status line, in the header
     expect(find.text('Steps'), findsOneWidget);
     for (final tab in ['Chat', 'Workers', 'Changes']) {
@@ -44,9 +46,52 @@ void main() {
     final rig = Rig();
     await pumpApp(t, rig, textScale: 1.3);
     await rig.connect(t, fixture('snapshot_running'));
-    await t.tap(find.text('Steps')); // expand the checklist too
-    await t.pump();
+    await t.tap(find.text('Steps')); // the checklist too
+    await settle(t);
     expect(find.textContaining('Run the tests'), findsOneWidget);
+    expectNoException(t);
+    await rig.shutdown(t);
+  });
+
+  testWidgets('all steps: however many there are, Close stays on screen and works', (t) async {
+    final snap = cloneMap(fixture('snapshot_running'));
+    (snap['active_session'] as Map<String, dynamic>)['checklist'] = [
+      for (var i = 0; i < 40; i++) {'title': 'Step number $i with a title that needs two lines on a phone', 'status': i < 3 ? 'done' : 'pending'},
+    ];
+    for (final size in const [Size(360, 740), Size(360, 480)]) {
+      final rig = Rig();
+      await pumpApp(t, rig, size: size, textScale: 1.3);
+      await rig.connect(t, snap);
+      final close = find.byIcon(Icons.close_rounded).hitTestable();
+      await t.tap(find.text('Steps'));
+      await settle(t);
+      expect(close, findsOneWidget);
+      // Dragged up and scrolled far down: still there.
+      await t.drag(find.textContaining('Step number 1 ').last, const Offset(0, -400));
+      await settle(t);
+      await t.drag(find.byType(CustomScrollView).last, const Offset(0, -900));
+      await settle(t);
+      expect(close, findsOneWidget);
+      await t.tap(close);
+      await settle(t);
+      expect(find.byType(StepsSheet), findsNothing);
+      expectNoException(t);
+      await rig.shutdown(t);
+    }
+  });
+
+  testWidgets('the title opens the other sessions; Back closes them, a tap switches', (t) async {
+    final rig = Rig();
+    await pumpApp(t, rig);
+    await rig.connect(t, fixture('snapshot_idle'));
+    final drawer = find.byType(SessionDrawer).hitTestable();
+    await t.tap(find.bySemanticsLabel(RegExp('Switch session')).first);
+    await settle(t);
+    expect(find.descendant(of: find.byType(SessionDrawer), matching: find.text('Sessions')).hitTestable(), findsOneWidget);
+    await t.binding.handlePopRoute();
+    await settle(t);
+    expect(drawer, findsNothing);
+    expect(composerField(), findsOneWidget); // still in the session
     expectNoException(t);
     await rig.shutdown(t);
   });
@@ -187,16 +232,16 @@ void main() {
     expect(send.left - stop.right, greaterThanOrEqualTo(16)); // >= 16 dp between the two hit targets
 
     await t.tap(find.byIcon(Icons.stop_rounded));
-    await t.pump();
+    await settle(t);
     expect(rig.fake.sentOf('stop'), isEmpty); // first tap only asks
     expect(find.text('Stop now?'), findsOneWidget);
     await t.tap(find.text('Cancel'));
-    await t.pump();
+    await settle(t);
     expect(find.text('Stop now?'), findsNothing);
     expect(rig.fake.sentOf('stop'), isEmpty);
 
     await t.tap(find.byIcon(Icons.stop_rounded));
-    await t.pump();
+    await settle(t);
     await t.runAsync(() async {
       await t.tap(find.widgetWithText(MuButton, 'Stop'));
       await Future<void>.delayed(const Duration(milliseconds: 20));

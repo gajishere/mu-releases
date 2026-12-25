@@ -79,7 +79,7 @@ impl MuApp {
         }
     }
 
-    fn dismiss_side_task(&mut self, task_id: &str, cx: &mut Context<Self>) {
+    pub(super) fn dismiss_side_task(&mut self, task_id: &str, cx: &mut Context<Self>) {
         let sid = self.active_session().id.clone();
         self.remove_side_task(&sid, task_id);
         self.persist_session(&sid, cx);
@@ -97,15 +97,16 @@ impl MuApp {
         self.leaving_side_tasks.push((sid.to_string(), at, task));
     }
 
-    /// Runs a suggested task in a new background session under the active one.
-    fn start_side_task(&mut self, task_id: &str, cx: &mut Context<Self>) {
+    /// Runs a suggested task in a new background session under the active one and returns that
+    /// session's id.
+    pub(super) fn start_side_task(&mut self, task_id: &str, cx: &mut Context<Self>) -> Result<String, &'static str> {
         let from = self.active_session();
-        let Some(task) = from.side_tasks.iter().find(|t| t.id == task_id).cloned() else { return };
+        let Some(task) = from.side_tasks.iter().find(|t| t.id == task_id).cloned() else { return Err("task_not_found") };
         let (from_id, root, dir, nodes) = (from.id.clone(), family_root(from), from.working_dir.clone(), from.nodes.clone());
         if self.closing.is_some() || self.dir_has_fs_op(&dir) {
             self.status_notice = Some("Can't start it right now. Try again in a moment.".into());
             cx.notify();
-            return;
+            return Err("busy");
         }
         let sid = self.new_background_session(dir.clone(), cx);
         let prompt_id = Uuid::new_v4().to_string();
@@ -132,9 +133,10 @@ impl MuApp {
             s.children_folded = false;
         }
         self.persist_sessions(cx);
-        self.launch_run_for_session(sid, task.prompt, Vec::new(), build.then_some(prompt_id), cx);
+        self.launch_run_for_session(sid.clone(), task.prompt, Vec::new(), build.then_some(prompt_id), cx);
         self.status_notice = Some(format!("Started “{}” in its own session", task.title));
         cx.notify();
+        Ok(sid)
     }
 
     pub(super) fn toggle_children(&mut self, sid: &str, cx: &mut Context<Self>) {
@@ -260,7 +262,7 @@ impl MuApp {
                                     )
                                     .child(
                                         button(format!("task-start-{}", t.id), ButtonVariant::Secondary, "Start", format!("Start {}", t.title))
-                                            .on_click(cx.listener(move |this, _, _, cx| this.start_side_task(&start, cx))),
+                                            .on_click(cx.listener(move |this, _, _, cx| { let _ = this.start_side_task(&start, cx); })),
                                     ),
                             ),
                     )

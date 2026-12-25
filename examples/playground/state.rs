@@ -192,7 +192,7 @@ impl PlaygroundState {
             },
             MockMessage {
                 role: MessageRole::Assistant,
-                author: "Claude Opus 5.5".into(),
+                author: "Claude Opus 5.6".into(),
                 mode: ComposerMode::Build,
                 meta: "Sample · 1.2s".into(),
                 body: "Capped retries at 3 attempts with exponential backoff and surfaced the last status code in the timeout error so callers can tell transient failures from invalid payloads.".into(),
@@ -968,8 +968,8 @@ mod tests {
     fn gpt_6_3_astra_is_present_once_selectable_propagates_and_survives_reset() {
         let mut state = PlaygroundState::new(false);
 
-        // Existing default stays Claude Opus 5.5
-        assert_eq!(state.selected_model().display_name, "Claude Opus 5.5");
+        // Existing default stays Claude Opus 5.6
+        assert_eq!(state.selected_model().display_name, "Claude Opus 5.6");
 
         // GPT-6.3 Astra appears exactly once with expected metadata, before the other OpenAI models
         let astra_6_3_indices: Vec<usize> = state

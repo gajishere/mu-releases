@@ -25,7 +25,7 @@ pub(super) fn make_synthetic_session(title: &str, num_entries: usize) -> Session
     s.entries = Vec::with_capacity(num_entries);
     let base_ts = chrono::Local::now();
     let models = [
-        ModelSpec::opus_5_5(),
+        ModelSpec::opus(),
         ModelSpec::sonnet(),
         ModelSpec::gpt_6_2_sol(),
     ];
@@ -283,7 +283,7 @@ fn append_streaming_turn(sess: &mut Session, step: usize) {
         id: format!("stream-{step}"),
         role: "Lead".into(),
         kind: AgentRoleKind::Lead,
-        model: ModelSpec::opus_5_5(),
+        model: ModelSpec::opus(),
         effort: EffortLevel::High,
         ultracode: false,
         worker_badge: None,

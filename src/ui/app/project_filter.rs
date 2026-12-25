@@ -54,6 +54,31 @@ fn project_choices(sessions: &[Session], show_archived: bool, keep: Option<&str>
 
 /// Marks the card that asks a chat for its folder.
 pub(super) const SWITCH_HEADER: &str = "Switch to Code";
+/// Its last option, which opens a folder dialog.
+pub(super) const SWITCH_OTHER: &str = "Choose another folder…";
+
+/// Marks the card an agent's `switch_folder` request turns into.
+pub(super) const FOLDER_HEADER: &str = "Switch folder";
+const FOLDER_YES: &str = "Switch and carry on";
+const FOLDER_NO: &str = "Stay here";
+
+/// The folder an agent asked its session to move to; the error text goes back to the agent.
+fn asked_folder(params: &serde_json::Value, now: &str) -> Result<PathBuf, String> {
+    let raw = params["folder"].as_str().unwrap_or_default().trim();
+    let path = std::path::Path::new(raw);
+    if !path.is_absolute() {
+        return Err("Needs `folder`: the full path of an existing folder".into());
+    }
+    // Without `..`, so the card names the folder it really is.
+    let path = std::path::absolute(path).map_err(|e| e.to_string())?;
+    if !path.is_dir() {
+        return Err(format!("There is no folder {}", path.display()));
+    }
+    if project_key(&path.to_string_lossy()) == project_key(now) {
+        return Err("This session already works in that folder".into());
+    }
+    Ok(path)
+}
 
 /// The folder a chat goes on in when the user's own words name it: a known project, or a path.
 /// `named` is the model's reading of it; without the user having said it too, it counts for nothing.
@@ -115,26 +140,12 @@ impl MuApp {
         if let Some(dir) = named_folder(&known, project, &said.join("\n")) {
             return self.go_on_in_code(sid, dir.into(), cx);
         }
-        const OTHER: &str = "Choose another folder…";
         let mut options: Vec<serde_json::Value> =
             known.iter().take(3).map(|c| json!({"label": c.name, "description": c.dir})).collect();
-        options.push(json!({"label": OTHER, "description": "Or make a new one"}));
-        let items = parse_question_items(&json!({
+        options.push(json!({"label": SWITCH_OTHER, "description": "Or make a new one"}));
+        let rx = self.ask_from_mu(sid, json!({
             "question": "Which folder is this project in?", "header": SWITCH_HEADER, "options": options,
         }));
-        let (tx, rx) = tokio::sync::oneshot::channel::<serde_json::Value>();
-        self.cancel_pending_question_for(sid);
-        self.pending_questions.insert(
-            sid.to_string(),
-            PendingQuestion {
-                id: Uuid::new_v4().to_string(),
-                asked_at: std::time::Instant::now(),
-                items,
-                active_idx: 0,
-                reply: Some(tx),
-            },
-        );
-        self.remote_tracker.mark_dirty();
         let sid = sid.to_string();
         cx.spawn(async move |weak, cx| {
             let Ok(answer) = rx.await else { return };
@@ -162,6 +173,100 @@ impl MuApp {
         })
         .detach();
         false
+    }
+
+    /// Shows a question card of mu's own on a session.
+    fn ask_from_mu(&mut self, sid: &str, question: serde_json::Value) -> tokio::sync::oneshot::Receiver<serde_json::Value> {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        self.cancel_pending_question_for(sid);
+        self.pending_questions.insert(
+            sid.to_string(),
+            PendingQuestion {
+                id: Uuid::new_v4().to_string(),
+                asked_at: std::time::Instant::now(),
+                items: parse_question_items(&question),
+                active_idx: 0,
+                reply: Some(tx),
+            },
+        );
+        self.remote_tracker.mark_dirty();
+        rx
+    }
+
+    /// `switch_folder`: an agent wants its session in another folder. A run can't change folder
+    /// midway, so the card waits until the turn ends. Only the user's answer switches, whatever
+    /// Bypass is set to: the folder is what the session's agents may work in.
+    pub(super) fn switch_folder_control(&mut self, sid: &str, params: &serde_json::Value, cx: &mut Context<Self>) -> serde_json::Value {
+        let Some(sess) = self.session_by_id(sid).filter(|s| !s.chat) else {
+            return json!({"ok": false, "error": "Unknown session"});
+        };
+        match asked_folder(params, &sess.working_dir) {
+            Ok(dir) => {
+                self.folder_requests.insert(sid.to_string(), dir);
+                if !self.active_runs.contains_key(sid) {
+                    self.ask_for_folder(sid, cx);
+                }
+                json!({"ok": true, "note": "Not switched yet. The user gets a card when your turn ends, so end it now; if they accept, you are started again in that folder."})
+            }
+            Err(error) => json!({"ok": false, "error": error}),
+        }
+    }
+
+    /// Shows the card for the folder the session's agent asked for, if it did.
+    pub(super) fn ask_for_folder(&mut self, sid: &str, cx: &mut Context<Self>) {
+        let Some(dir) = self.folder_requests.remove(sid) else { return };
+        let rx = self.ask_from_mu(sid, json!({
+            "question": format!("Switch this session to {}?", dir.display()),
+            "header": FOLDER_HEADER,
+            "options": [
+                {"label": FOLDER_YES, "description": "The agent goes on by itself in that folder", "recommended": true},
+                {"label": FOLDER_NO, "description": "Nothing changes"},
+            ],
+        }));
+        let sid = sid.to_string();
+        cx.spawn(async move |weak, cx| {
+            let Ok(answer) = rx.await else { return };
+            let Some(picked) = answer["answers"][0]["selected"].as_array().and_then(|a| a.last()?.as_str()) else { return };
+            let _ = weak.update(cx, |this, cx| match picked {
+                FOLDER_YES => this.go_on_in_folder(&sid, dir, cx),
+                FOLDER_NO => {}
+                // A phone can type an answer instead: it goes to the agent, and nothing switches.
+                said => this.send_for_user(&sid, said.to_string(), "Mobile", cx),
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// Moves the session to `dir` and starts its agent again there.
+    fn go_on_in_folder(&mut self, sid: &str, dir: PathBuf, cx: &mut Context<Self>) {
+        self.apply_workspace_folder(sid.to_string(), dir.clone(), cx);
+        // Another folder still: refused, because a run or a file operation is going on.
+        if self.session_by_id(sid).is_some_and(|s| std::path::Path::new(&s.working_dir) == dir) {
+            let text = format!("This session now works in {}. Go on with what I asked.", dir.display());
+            self.send_for_user(sid, text, "Folder", cx);
+        }
+    }
+
+    /// Starts the session's next turn with `text`, when none is running.
+    fn send_for_user(&mut self, sid: &str, text: String, badge: &str, cx: &mut Context<Self>) {
+        if self.block_while_running(sid, cx) {
+            return;
+        }
+        let prompt_id = Uuid::new_v4().to_string();
+        let Some(sess) = self.session_by_id_mut(sid) else { return };
+        sess.status = SessionStatus::Running;
+        sess.entries.push(FlightEntry::Prompt {
+            id: prompt_id.clone(),
+            text: text.clone(),
+            timestamp: Local::now(),
+            checkpoint: None,
+            badge: Some(badge.into()),
+        });
+        let build = sess.mode() == SessionMode::Build && sess.has_folder();
+        self.launch_run_for_session(sid.to_string(), text, Vec::new(), build.then_some(prompt_id), cx);
+        self.persist_session(sid, cx);
+        cx.notify();
     }
 
     /// Turns the chat into a Code session in `dir` and sends the user's last message again there.
@@ -424,6 +529,19 @@ mod tests {
         let here = env!("CARGO_MANIFEST_DIR");
         assert_eq!(go(here, &format!("look in {here}")).as_deref(), Some(here));
         assert_eq!(go(here, "look around"), None);
+    }
+
+    #[test]
+    fn an_agent_can_only_ask_for_another_real_folder() {
+        let here = env!("CARGO_MANIFEST_DIR");
+        let ask = |folder: &str, now: &str| asked_folder(&json!({"folder": folder}), now);
+        assert_eq!(ask(here, "").unwrap(), PathBuf::from(here));
+        assert_eq!(ask(&format!("{here}/src/.."), "").unwrap(), PathBuf::from(here), "the card shows the real folder");
+        assert!(ask(&format!("{here}/"), here).unwrap_err().contains("already"));
+        assert!(ask(&format!("{here}/no-such-folder"), "").is_err());
+        assert!(ask(&format!("{here}/Cargo.toml"), "").is_err(), "a file");
+        assert!(ask("src", "").is_err(), "not a full path");
+        assert!(asked_folder(&json!({}), "").is_err());
     }
 
     #[test]

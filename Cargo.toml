@@ -1,11 +1,11 @@
 [package]
 name = "mu"
-version = "0.5.6"
+version = "0.5.7"
 edition = "2024"
 rust-version = "1.91"
 authors = ["gajishere"]
 license = "MIT"
-repository = "https://github.com/gajishere/mu-releases"
+repository = "https://github.com/gajishere/mu"
 readme = "README.md"
 default-run = "mu"
 description = "Run Claude Code, Codex, Gemini CLI, Grok and Pi side by side, in one calm desktop app"

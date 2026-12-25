@@ -11,8 +11,10 @@ import '../core_scope.dart';
 import '../errors.dart';
 import '../format.dart';
 import '../material.dart';
+import '../motion.dart';
 import '../screens/models_screen.dart';
 import '../theme.dart';
+import 'chat_extras.dart';
 import 'common.dart';
 import 'pressable.dart';
 import 'provider_mark.dart';
@@ -60,8 +62,6 @@ class ComposerState extends State<Composer> {
   final TextEditingController text = TextEditingController();
   final FocusNode _focus = FocusNode();
 
-  /// Keeps the field (and the keyboard) alive when the box changes shape, e.g. an approval arrives mid-sentence.
-  final GlobalKey _field = GlobalKey();
   final List<PendingAttachment> attachments = [];
   bool _sending = false;
   bool _picking = false;
@@ -103,7 +103,17 @@ class ComposerState extends State<Composer> {
     if (id.isNotEmpty && text.text.isEmpty) _focus.unfocus();
   }
 
-  void _saveDraft() => _store?.setDraft(_sid, text.text);
+  /// Whether there is text: the box opens and closes with it, and typing more rebuilds nothing.
+  final ValueNotifier<bool> _writing = ValueNotifier(false);
+
+  /// The text while it is a command being typed, else ''.
+  final ValueNotifier<String> _slashes = ValueNotifier('');
+
+  void _saveDraft() {
+    _slashes.value = text.text.startsWith('/') ? text.text : '';
+    _writing.value = text.text.isNotEmpty;
+    _store?.setDraft(_sid, text.text);
+  }
 
   /// Each session keeps its own draft: switching never carries text (or attachments) across.
   void _onSessionChanged() {
@@ -136,6 +146,8 @@ class ComposerState extends State<Composer> {
     text.removeListener(_saveDraft);
     text.dispose();
     _focus.dispose();
+    _writing.dispose();
+    _slashes.dispose();
     super.dispose();
   }
 
@@ -151,6 +163,8 @@ class ComposerState extends State<Composer> {
         if (await runAndReport(context, store.setPlanMode(on, sessionId: sid)) && mounted) {
           showMuSnack(context, on ? 'Plan mode is on.' : 'Plan mode is off.');
         }
+      case '/check' when store.caps.value.check:
+        await runAndReport(context, store.runAction('check', sessionId: sid));
       case '/review' when store.caps.value.runActions:
         await runAndReport(context, store.runAction('review', sessionId: sid));
       default:
@@ -261,57 +275,48 @@ class ComposerState extends State<Composer> {
         }
       }, 'pick files');
 
-  void _attachSheet() {
-    showModalBottomSheet<void>(
-      context: context,
-      showDragHandle: false,
-      builder: (ctx) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const SheetHandle(),
-            SheetAction(Icons.photo_camera_outlined, 'Take photo', () {
-              Navigator.pop(ctx);
-              _camera();
-            }, detail: 'Capture a screenshot or photo'),
-            SheetAction(Icons.photo_library_outlined, 'Photo library', () {
-              Navigator.pop(ctx);
-              _gallery();
-            }, detail: 'Attach one or more images'),
-            SheetAction(Icons.folder_open_rounded, 'Browse files', () {
-              Navigator.pop(ctx);
-              _files();
-            }, detail: 'Logs, documents, code, anything'),
-            const SizedBox(height: MuSpace.x2),
-          ],
+  void _attachSheet() => showMuSheet<void>(
+        context,
+        (ctx) => MuSheet(
+          title: 'Add to message',
+          child: Column(
+            children: [
+              SheetAction(Icons.photo_camera_outlined, 'Take photo', () {
+                Navigator.pop(ctx);
+                _camera();
+              }, detail: 'Capture a screenshot or photo'),
+              SheetAction(Icons.photo_library_outlined, 'Photo library', () {
+                Navigator.pop(ctx);
+                _gallery();
+              }, detail: 'Attach one or more images'),
+              SheetAction(Icons.folder_open_rounded, 'Browse files', () {
+                Navigator.pop(ctx);
+                _files();
+              }, detail: 'Logs, documents, code, anything'),
+            ],
+          ),
         ),
-      ),
-    );
-  }
+      );
 
   /// Held Send during a run: the two ways to send, spelled out.
-  void _holdSheet() {
-    showModalBottomSheet<void>(
-      context: context,
-      builder: (ctx) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const SheetHandle(),
-            SheetAction(Icons.bolt_rounded, 'Send now', () {
-              Navigator.pop(ctx);
-              send(now: true);
-            }, detail: 'Interrupts what the lead is doing'),
-            SheetAction(Icons.schedule_rounded, 'Send after this step', () {
-              Navigator.pop(ctx);
-              send();
-            }, detail: 'Waits, and can still be edited'),
-            const SizedBox(height: MuSpace.x2),
-          ],
+  void _holdSheet() => showMuSheet<void>(
+        context,
+        (ctx) => MuSheet(
+          title: 'Send while it works',
+          child: Column(
+            children: [
+              SheetAction(Icons.bolt_rounded, 'Send now', () {
+                Navigator.pop(ctx);
+                send(now: true);
+              }, detail: 'Interrupts what the lead is doing'),
+              SheetAction(Icons.schedule_rounded, 'Send after this step', () {
+                Navigator.pop(ctx);
+                send();
+              }, detail: 'Waits, and can still be edited'),
+            ],
+          ),
         ),
-      ),
-    );
-  }
+      );
 
   // -- build -------------------------------------------------------------------------
 
@@ -319,7 +324,7 @@ class ComposerState extends State<Composer> {
   Widget build(BuildContext context) {
     final core = CoreScope.of(context);
     return ListenableBuilder(
-      listenable: Listenable.merge([core.connection, core.store.header, core.store.approval, core.store.question, core.store.nodes]),
+      listenable: Listenable.merge([_focus, _writing, _slashes, core.store.suggestion, core.store.caps, core.connection, core.store.header, core.store.approval, core.store.question, core.store.nodes]),
       builder: (context, _) {
         final connected = core.connection.isConnected;
         final h = core.store.header.value;
@@ -335,8 +340,9 @@ class ComposerState extends State<Composer> {
         final used = _bytes;
         final reviewing = h.reviewing && !running && core.store.caps.value.runActions;
         final showConfirm = _confirmStop && (running || reviewing);
+        // One line while there is nothing to write; the full box with the model once there is.
+        final open = !compact && (_focus.hasFocus || text.text.isNotEmpty || attachments.isNotEmpty || h.mode == 'plan' || h.mode == 'research');
         final field = TextField(
-          key: _field,
           controller: text,
           focusNode: _focus,
           minLines: 1,
@@ -349,14 +355,17 @@ class ComposerState extends State<Composer> {
           decoration: InputDecoration(
             isCollapsed: true,
             border: InputBorder.none,
-            hintText: hint,
-            hintStyle: MuText.body.copyWith(color: MuColors.ink3),
-            hintMaxLines: 1,
-            contentPadding: const EdgeInsets.symmetric(horizontal: MuSpace.x4, vertical: 13),
+            hint: AnimatedSwitcher(
+              duration: MuMotion.d(context, MuMotion.base),
+              layoutBuilder: (now, before) => Stack(alignment: Alignment.centerLeft, children: [...before, if (now != null) now]),
+              child: Text(hint, key: ValueKey(hint), style: MuText.body.copyWith(color: MuColors.ink3), maxLines: 1, overflow: TextOverflow.ellipsis),
+            ),
+            contentPadding: const EdgeInsets.symmetric(vertical: 13),
           ),
         );
+        final stoppable = running || reviewing;
         final buttons = [
-          if (running || reviewing) ...[
+          if (stoppable) ...[
             MuIconButton(
               icon: Icons.stop_rounded,
               label: reviewing ? 'Stop the review' : 'Stop the run',
@@ -375,6 +384,14 @@ class ComposerState extends State<Composer> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              // What comes and goes above the box moves it, never jerks it.
+              MuSize(
+                duration: MuMotion.d(context, MuMotion.base),
+                curve: kSettle,
+                alignment: Alignment.bottomCenter,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
               if (_error != null) _ErrorLine(_error!, uncertain: _errorUncertain, onClose: () => setState(() => _error = null)),
               if (disabledWhy != null)
                 Padding(
@@ -391,6 +408,17 @@ class ComposerState extends State<Composer> {
                     ],
                   ),
                 ),
+              if (_slashes.value.isNotEmpty && _focus.hasFocus)
+                if (slashMatches(_slashes.value, core.store.caps.value, chat: h.chat) case final m when m.isNotEmpty)
+                  SlashList(
+                    matches: m,
+                    onPick: (c) => text.value = TextEditingValue(text: c, selection: TextSelection.collapsed(offset: c.length)),
+                  ),
+              if (core.store.suggestion.value case final s when s.isNotEmpty && !_writing.value && !compact && !running && !stopped)
+                SuggestedReply(s, onUse: () {
+                  text.value = TextEditingValue(text: s, selection: TextSelection.collapsed(offset: s.length));
+                  _focus.requestFocus();
+                }),
               if (stopped && !compact)
                 Padding(
                   padding: const EdgeInsets.only(bottom: MuSpace.x2),
@@ -430,37 +458,66 @@ class ComposerState extends State<Composer> {
                   },
                   onCancel: () => setState(() => _confirmStop = false),
                 ),
-              // The desktop's composer: the text on top, what it runs on and the actions below.
+                  ],
+                ),
+              ),
+              // Below, always in the same place: attach, model, stop, send. The text sits between them on one line and
+              // moves up onto its own lines when the box opens, so nothing jumps.
               Flexible(
-                child: Container(
-                  decoration: muSurface(MuLevel.raised, radius: MuRadius.lg, fill: MuColors.bg1),
-                  foregroundDecoration: muEdge(radius: MuRadius.lg),
+                child: AnimatedContainer(
+                  duration: MuMotion.d(context, MuMotion.base),
+                  curve: kSettle,
+                  decoration: muSurface(MuLevel.raised, radius: MuRadius.xl + 2, fill: MuColors.bg1, border: open ? MuColors.lineStrong : MuColors.line),
                   clipBehavior: Clip.antiAlias,
-                  child: compact
-                      ? Row(children: [Expanded(child: field), ...buttons])
-                      : Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          mainAxisSize: MainAxisSize.min,
+                  child: Stack(
+                    children: [
+                      AnimatedPadding(
+                        duration: MuMotion.d(context, MuMotion.base),
+                        curve: kSettle,
+                        padding: open
+                            ? const EdgeInsets.fromLTRB(MuSpace.x4, 0, MuSpace.x4, 46)
+                            : EdgeInsets.only(left: compact ? MuSpace.x4 : 48, right: stoppable ? 48 + MuSpace.x4 + 48 : 48),
+                        // Shrinks and scrolls when space is short, so Send stays above the keyboard.
+                        child: MuSize(
+                          duration: MuMotion.d(context, MuMotion.fast),
+                          curve: MuMotion.out,
+                          alignment: Alignment.bottomCenter,
+                          child: field,
+                        ),
+                      ),
+                      Positioned(
+                        left: 0,
+                        right: 0,
+                        bottom: 0,
+                        height: 48,
+                        child: Row(
                           children: [
-                            // Shrinks and scrolls when space is short, so Send stays above the keyboard.
-                            Flexible(child: field),
-                            Container(
-                              decoration: BoxDecoration(color: MuColors.bg0, border: Border(top: BorderSide(color: MuColors.line))),
-                              child: Row(
-                                children: [
-                                  MuIconButton(
-                                    icon: Icons.attach_file_rounded,
-                                    label: 'Attach a file or photo',
-                                    size: 20,
-                                    onPressed: _picking || _sending ? null : _attachSheet,
+                            if (!compact)
+                              MuIconButton(
+                                icon: Icons.add_rounded,
+                                label: 'Attach a file or photo',
+                                size: 24,
+                                onPressed: _picking || _sending ? null : _attachSheet,
+                              ),
+                            Expanded(
+                              child: IgnorePointer(
+                                ignoring: !open,
+                                child: ExcludeSemantics(
+                                  excluding: !open,
+                                  child: AnimatedOpacity(
+                                    opacity: open ? 1 : 0,
+                                    duration: MuMotion.d(context, open ? MuMotion.base : MuMotion.fast),
+                                    child: Align(alignment: Alignment.centerLeft, child: _modelChip(core.store, h.mode)),
                                   ),
-                                  Expanded(child: Align(alignment: Alignment.centerLeft, child: _modelChip(core.store, h.planMode))),
-                                  ...buttons,
-                                ],
+                                ),
                               ),
                             ),
+                            ...buttons,
                           ],
                         ),
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ],
@@ -471,16 +528,17 @@ class ComposerState extends State<Composer> {
   }
 
   /// What the next message runs on; opens the models.
-  Widget _modelChip(SessionStore store, bool plan) {
+  Widget _modelChip(SessionStore store, String mode) {
+    final extra = switch (mode) { 'plan' => 'Plan', 'research' => 'Research', _ => '' };
     final n = store.nodes.value.firstOrNull;
     if (n == null || n.model.isEmpty) return const SizedBox.shrink();
     return Pressable(
       radius: MuRadius.sm,
-      semanticLabel: 'Models. Lead: ${n.model}${n.effort.isEmpty ? '' : ', effort ${n.effort}'}${plan ? ', plan mode' : ''}',
+      semanticLabel: 'Models. Lead: ${n.model}${n.effort.isEmpty ? '' : ', effort ${n.effort}'}${extra.isEmpty ? '' : ', ${extra.toLowerCase()} mode'}',
       onTap: () => ModelsScreen.open(context),
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: MuSpace.x2, vertical: 6),
-        decoration: muSurface(MuLevel.base, radius: MuRadius.sm, fill: MuColors.bg1),
+        padding: const EdgeInsets.symmetric(horizontal: MuSpace.x3, vertical: 6),
+        decoration: BoxDecoration(color: MuColors.bg2, borderRadius: BorderRadius.circular(99)),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -491,7 +549,7 @@ class ComposerState extends State<Composer> {
                 TextSpan(children: [
                   TextSpan(text: n.model, style: MuText.label),
                   if (n.effort.isNotEmpty) TextSpan(text: '  ${n.effort}', style: MuText.caption),
-                  if (plan) TextSpan(text: '  Plan', style: MuText.label),
+                  if (extra.isNotEmpty) TextSpan(text: '  $extra', style: MuText.label),
                 ]),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
@@ -517,7 +575,8 @@ class ComposerState extends State<Composer> {
               width: 48,
               height: 48,
               child: Center(
-                child: Container(
+                child: AnimatedContainer(
+                  duration: MuMotion.d(context, MuMotion.fast),
                   width: 34,
                   height: 34,
                   decoration: BoxDecoration(shape: BoxShape.circle, color: can ? MuColors.primary : MuColors.bg3),

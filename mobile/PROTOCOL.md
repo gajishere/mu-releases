@@ -42,7 +42,7 @@ The snapshot is written by `serialize_remote_state_snapshot_json` in `src/ui/app
   slowest: [..] (<=3)}` (activity omitted when the worker reports none). Timestamps are desktop epoch ms; the
   phone uses `server_now_ms` as the clock anchor.
 - prompt entries gain `id`; turn entries gain `body_truncated: bool`, `body_len`, `tokens_per_sec?`; tools gain
-  nothing required. Turn `body` capped at 64 KB (tail kept, `body_truncated: true`). If the whole snapshot line
+  nothing required here (see `tool_details` below). Turn `body` capped at 64 KB (tail kept, `body_truncated: true`). If the whole snapshot line
   would exceed 1.5 MB, drop oldest entries and set `active_session.truncated_older: true`.
 - Details: `lead` and `activity` are `null` when the session has no run log
   (idle, never ran since the app started); `lead.tool.since_ms` is the RUN-RELATIVE start of the open tool
@@ -155,6 +155,7 @@ connected raise `attention.seq` too, so its first alert after a reconnect can be
   `""` for no folder; anything else -> `folder_not_allowed`. `background:true` keeps the desktop where it is and
   makes the new session the shown one. `new_session{}` behaves as before.
 - `new_chat{}` -> `{ok, state}`: starts a chat (no project) and opens it on the desktop, like `new_session{}`.
+  It has no cap: a desktop without it answers with the unknown-action error.
 ### `diffs` (read-only)
 - `diff_files{session_id}` -> `{ok, files:[{path, added, removed, binary}], branch}` (<= 500) from the desktop's
   current diff, and asks the desktop to refresh it.
@@ -172,12 +173,79 @@ connected raise `attention.seq` too, so its first alert after a reconnect can be
   `run_active`, `review_active`, `nothing_to_retry`, `no_plan`, `busy`. `execute_plan` works only in Plan mode and never lifts
   another mode (Research).
 - `stop` also stops a background review when no run is active (as the desktop does).
+- With the `check` cap, `run_action{kind:"check"}` too (see `check` below).
 ### `missed`: alerts for what happened while the phone was away
 - `attention` adds `epoch` (string, new at each desktop start) and `recent: [{seq, kind, session_id, title, text,
   at_ms}]` (<= 20, oldest first). Events are now also recorded while no phone is connected.
 - The phone stores the last `{epoch, seq}` it handled. On reconnect with the same epoch it alerts for `recent`
   items above that seq; with a new epoch, or on first pairing, it takes `seq` as its baseline. Nothing reaches
   the phone while the link is down: this catches up on the next connection, it is not a push service.
+
+## Chats, modes, side tasks, tool details, pictures, checks (proto 2, additive)
+New caps: `"chat","modes","tasks","tool_details","media","check"`. As above, a phone uses a feature only when the
+desktop lists its cap. `chat_to_project`, `set_mode`, `start_task` and `dismiss_task` are guarded commands
+(`session_id` guard, or `target:true`). `tool_details` and `media` are read-only like `worker_output`: they act on
+the shown session; to read another one send `session_id` with `target:true`.
+
+Older snapshot fields that are easy to get wrong: `quotas.claude|codex|gemini|grok` are
+`{five_hour, weekly, monthly?, plan}` (`monthly` is left out when the plan has none; `grok` is left out until a
+Grok account is connected), and top-level `stopped_by_user` is true when the last run can be continued, which
+covers a run that was interrupted (mu closed or crashed) as well as one the user stopped.
+
+### Snapshot additions
+- `sessions[]` adds `chat: bool`, `mode: "build"|"plan"|"research"|"chat"`, `parent_id` (the session a side task
+  was started from; left out when none).
+- `active_session` adds:
+  - `mode` (same strings).
+  - `suggestion: string|null`: the suggested reply. Null while a question or approval is pending or a run is active.
+  - `side_tasks: [{id, title, why}]`: tasks the agent suggested, waiting for the user.
+  - `check: null | {state: "running"|"passed"|"failed"|"broken", command, headline, stale}`: "Check the work".
+    `headline` is the outcome's one line, or why it could not run when `broken`; empty while running. `stale`:
+    the changes are different now.
+  - `actions.check: bool`: has a folder, no check running, no file operation, and there are changes or an
+    earlier check.
+- `pending_question.items[]` (also in `needs_you`) adds `header` (string, may be `""`), `descriptions` (parallel
+  to `options`, may be empty) and `recommended` (index into `options`, or null). Answers still name options by
+  their text. The card "Which folder is this project in?" (`header: "Switch to Code"`) is sent without its
+  "Choose another folder…" option, which opens a dialog on the desktop. In `needs_you` a very large question
+  loses its `descriptions` first.
+- `quotas.pace: [{name, limit, reset, runs_out}]`: limits that run out before they reset at the current pace.
+  `name` is `Claude|Codex|Gemini|Grok`, `limit` is `"5-hour"|"weekly"|"monthly"`, `reset` and `runs_out` are
+  ready-to-show times. Left out when there are none. A change of the times alone is pushed at most once a minute.
+- Tool lines in turn entries add `id`, `added`, `removed`, `details: bool` (there is stored input or output to
+  fetch with `tool_details`).
+- Note and prompt entries add `media: [path]`: the pictures shown with them (left out when none). Fetch each with
+  `media{src: path}`. `text` is unchanged (a prompt shows file names only). Turn bodies already carry
+  `![alt](src)` in their markdown.
+
+### Commands
+- `new_session{chat:true, background:true}` -> `{ok, session_id}`: a new chat (no folder; `folder` is ignored)
+  without moving the desktop; it becomes the shown session. Without `background` it opens on the desktop, as
+  `new_chat{}` does, and replies `{ok, state}`.
+- `chat_to_project{session_id, folder}` -> `{ok}`: what "Continue in a project" does; no run is started. `folder`
+  must be one that `folders` returns, not `""`. Errors `not_a_chat`, `folder_not_allowed`, `run_active`, `busy`
+  (a file operation is running).
+- `set_mode{session_id, mode: "build"|"plan"|"research"}` -> `{ok, mode}`: works during a run, as the composer's
+  mode button does. Errors `not_in_chat`, `unknown_mode`. `set_plan_mode` on a chat is now `not_in_chat`.
+- `start_task{session_id, task_id}` -> `{ok, session_id}` (the new session, which runs the task; the shown
+  session does not change). Errors `task_not_found`, `busy`. `dismiss_task{session_id, task_id}` -> `{ok}` or
+  `task_not_found`.
+- `run_action{kind:"check"}` -> `{ok}`: runs the project's check; follow it in `check`. Errors `no_folder`,
+  `busy`.
+- `tool_details{session_id, tool_id}` -> `{ok, verb, target, added, removed, lines: [string], truncated}`.
+  `target` <= 8 KiB, all `lines` together <= 64 KiB. Errors `tool_not_found`, `protected_file` (the call names a
+  file matching the desktop's protected globs). Tool ids of some agents repeat between turns: the latest wins.
+  What `lines` holds depends on the agent, so show it as plain text:
+  - Claude, Pi: one string, the call's input as JSON (not its output).
+  - Codex shell commands: the first 6 lines of output. Codex file changes: the changed paths.
+  - Gemini / Antigravity: the first 6 lines of output, or one string of raw output cut at 240 characters.
+  - Grok: nothing (`details: false`). Some notices: one line of their own.
+  `added` / `removed` count the lines starting with `+` / `-`, so they are 0 unless the text is a diff.
+- `media{session_id, src}` -> `{ok, mime, base64, width, height}`: `src` must be exactly the destination of a
+  picture in a turn body (without `<>` or title; percent-encoding is accepted) or a path from an entry's `media`.
+  Anything else, a network path, a protected or unreadable file, or a video -> `media_not_found`; a web address
+  -> `not_local` (the desktop never fetches one; the phone may open it itself). At most 1600 px on the long side,
+  JPEG (PNG when it has transparency); animations give their first frame.
 
 ## FFI events (mobile/mu_remote_ffi)
 Every event JSON carries `conn: u64` (connection attempt id, increments per connect call). Event queue: bounded by

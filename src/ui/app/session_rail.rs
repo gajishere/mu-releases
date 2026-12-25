@@ -265,6 +265,56 @@ pub fn visible_session_sections<'a>(
     sections
 }
 
+/// Moves the sessions at work out of their groups into one above all others, also above the pinned.
+pub fn running_first<'a>(sections: &mut Vec<SessionSection<'a>>, is_live: impl Fn(&Session) -> bool) {
+    let mut live = Vec::new();
+    for section in sections.iter_mut() {
+        section.sessions.retain(|row| {
+            let at_work = is_live(row.1);
+            if at_work {
+                live.push(*row);
+            }
+            !at_work
+        });
+    }
+    live.sort_by_key(|row| row.0);
+    sections.retain(|s| !s.sessions.is_empty());
+    if !live.is_empty() {
+        sections.insert(0, SessionSection { heading: "Running", is_pinned_group: false, sessions: live });
+    }
+}
+
+/// Which sessions finished and were not left since: their dot stays green until the user has moved on.
+#[derive(Default)]
+pub struct Finished {
+    live: std::collections::HashSet<String>,
+    done: std::collections::HashSet<String>,
+    open: String,
+}
+
+impl Finished {
+    pub fn has(&self, id: &str) -> bool {
+        self.done.contains(id)
+    }
+
+    /// Compares with what was seen last. `sessions` are id, at work, finished (not stopped).
+    fn update<'a>(&mut self, open: &str, sessions: impl Iterator<Item = (&'a str, bool, bool)>) {
+        if self.open != open {
+            self.done.remove(&self.open);
+            self.open = open.to_string();
+        }
+        let before = std::mem::take(&mut self.live);
+        for (id, live, finished) in sessions {
+            if live {
+                self.done.remove(id);
+                self.live.insert(id.to_string());
+            } else if finished && before.contains(id) {
+                self.done.insert(id.to_string());
+            }
+        }
+    }
+}
+
 /// One row of the rail. A child row belongs to the parent row above it.
 pub struct RailEntry<'a> {
     pub idx: usize,
@@ -450,6 +500,20 @@ impl MuApp {
             )
     }
 
+    /// At work, or waiting for the user in the middle of it.
+    fn session_is_live(&self, s: &Session) -> bool {
+        self.active_runs.contains_key(&s.id)
+            || self.pending_questions.contains_key(&s.id)
+            || matches!(s.status, SessionStatus::Running | SessionStatus::NeedsApproval)
+    }
+
+    pub(super) fn track_finished(&mut self) {
+        let mut finished = std::mem::take(&mut self.finished);
+        let sessions = self.sessions.iter().map(|s| (s.id.as_str(), self.session_is_live(s), s.status == SessionStatus::Done));
+        finished.update(&self.active_session().id, sessions);
+        self.finished = finished;
+    }
+
     /// What the rail lists, top to bottom: its heading, whether that is the pinned group, the rows.
     pub(super) fn rail_sections(
         &self,
@@ -472,10 +536,10 @@ impl MuApp {
                     && (!s.archived
                         || self.show_archived
                         || *idx == self.active_session_idx
-                        || self.active_runs.contains_key(&s.id)
-                        || matches!(s.status, SessionStatus::Running | SessionStatus::NeedsApproval))
+                        || self.session_is_live(s))
             });
         }
+        running_first(&mut sections, |s| self.session_is_live(s));
         nest_sections(sections, self.active_session_idx, !search_q.is_empty())
     }
 
@@ -765,20 +829,27 @@ impl MuApp {
         let is_pinned = s.pinned;
         let is_archived = s.archived;
         let is_renaming = self.renaming_session.as_deref() == Some(s.id.as_str());
-        let is_live = self.active_runs.contains_key(&s.id)
-            || matches!(
-                s.status,
-                SessionStatus::Running | SessionStatus::NeedsApproval
-            );
         // An agent question is blocking the run on the user, like a pending approval.
         let needs_answer = self.pending_questions.contains_key(&s.id);
-        let is_live = is_live || needs_answer;
+        let is_live = self.session_is_live(s);
         let folded = kids > 0 && s.children_folded && !look.searching;
         let kids_color = kids_dot.unwrap_or(p.ink_3);
         // An open parent shows its actions, which leaves its title little room.
         let hide_age = is_act && kids > 0;
         let stopped = !is_live && s.interrupted == crate::model::Interrupted::Ask;
-        let live_color = if needs_answer || stopped { p.warn_fg } else { p.signal };
+        let waits = needs_answer || stopped || s.pending_approval.is_some() || s.status == SessionStatus::NeedsApproval;
+        // Working pulses; waiting for the user, finished and failed stand still.
+        let light = if waits {
+            Some(p.warn_fg)
+        } else if is_live {
+            Some(p.signal)
+        } else if !self.finished.has(&s.id) {
+            None
+        } else if matches!(s.entries.last(), Some(crate::model::FlightEntry::SystemNote { is_error: true, .. })) {
+            Some(p.diff_del_fg)
+        } else {
+            Some(p.diff_add_fg)
+        };
         let proj = s.project_name();
         let subtitle = if s.has_folder() {
             format!("{proj} / {}", s.branch)
@@ -938,16 +1009,14 @@ impl MuApp {
                                 .flex()
                                 .items_center()
                                 .gap_1p5()
-                                // A child's line ends at its title; "live" on the right says the rest.
-                                .when(is_live && !child, |d| {
-                                    d.child(
-                                        div()
-                                            .flex_shrink_0()
-                                            .w(px(6.))
-                                            .h(px(6.))
-                                            .rounded_full()
-                                            .bg(live_color),
-                                    )
+                                // A child's line ends at its title; the word on the right has the color.
+                                .when_some(light.filter(|_| !child), |d, color| {
+                                    let dot = div().size(px(6.)).rounded_full().bg(color);
+                                    d.child(div().flex_shrink_0().child(if is_live && !waits && motion.allow_ambient_pulse() {
+                                        scene_pulse(pulse_sine(2400, 0.0, 0.3, 1.0, 0.0), dot)
+                                    } else {
+                                        dot.into_any_element()
+                                    }))
                                 })
                                 .child(
                                     div()
@@ -1146,7 +1215,7 @@ impl MuApp {
                                         div()
                                             .pr(px(2.))
                                             .text_size(self.fs(11.5))
-                                            .text_color(if is_live || stopped { live_color } else { p.ink_3 })
+                                            .text_color(light.unwrap_or(p.ink_3))
                                             .child(if needs_answer {
                                                 "asking".to_string()
                                             } else if is_live {
@@ -1560,6 +1629,36 @@ mod tests {
         assert_eq!(list(&s, 0, false), vec![("Pinned", v(&["kid1"])), ("Today", v(&["other", "alone"])), ("Earlier", v(&["root", "-kid2"]))]);
         s[3].pinned = true;
         assert_eq!(list(&s, 0, false), vec![("Pinned", v(&["root", "-kid1", "-kid2"])), ("Today", v(&["other", "alone"]))]);
+    }
+
+    #[test]
+    fn a_finished_session_stays_marked_until_the_user_moves_on() {
+        let mut f = Finished::default();
+        f.update("a", [("a", true, false), ("b", true, false), ("old", false, true)].into_iter());
+        assert!(!f.has("a") && !f.has("old"), "only what finished since mu started");
+        f.update("a", [("a", false, true), ("b", false, true)].into_iter());
+        assert!(f.has("a") && f.has("b"));
+        f.update("b", [("a", false, true), ("b", false, true)].into_iter());
+        assert!(!f.has("a") && f.has("b"), "left / still open");
+        f.update("b", [("b", true, false)].into_iter());
+        assert!(!f.has("b"), "works again");
+        f.update("b", [("b", false, false)].into_iter());
+        assert!(!f.has("b"), "stopped by the user");
+    }
+
+    #[test]
+    fn running_sessions_stand_above_everything() {
+        let today = NaiveDate::from_ymd_opt(2026, 9, 14).unwrap();
+        let at = |day| Local.with_ymd_and_hms(2026, 9, day, 10, 0, 0).unwrap();
+        let mk = |t: &str, day, pinned| make_session(t, "/repo/a", "main", at(day), pinned);
+        let sessions = [mk("new", 14, false), mk("pin", 14, true), mk("old, at work", 2, false), mk("pin, at work", 14, true)];
+        let mut sections = visible_session_sections(&sessions, SessionFilter::All, "", today);
+        running_first(&mut sections, |s| s.title.ends_with("at work"));
+        let got: Vec<_> = sections.iter().map(|s| (s.heading, s.sessions.iter().map(|r| r.0).collect::<Vec<_>>())).collect();
+        assert_eq!(got, [("Running", vec![2, 3]), ("Pinned", vec![1]), ("Today", vec![0])]);
+        let mut sections = visible_session_sections(&sessions, SessionFilter::All, "", today);
+        running_first(&mut sections, |_| false);
+        assert_eq!(sections[0].heading, "Pinned");
     }
 
     #[test]

@@ -3261,81 +3261,47 @@ pub fn count_file_diff_hunks(file: &FileDiff) -> usize {
         .count()
 }
 
+/// Gives each raw diff line its place in the old and new file; `None` for lines that hold no code.
+pub fn number_diff_lines(lines: &[DiffLine]) -> impl Iterator<Item = Option<HunkLine>> + '_ {
+    // The next old and new line number; none before the first hunk (mode, rename, binary notice).
+    let mut at: Option<(u32, u32)> = None;
+    lines.iter().map(move |line| {
+        let (kind, mark) = match line.kind {
+            DiffLineKind::Header => {
+                at = parse_hunk_header(&line.text);
+                return None;
+            }
+            DiffLineKind::Context if line.text.starts_with("\\ No newline at end of file") => return None,
+            DiffLineKind::Context => (HunkLineKind::Context, ' '),
+            DiffLineKind::Removed => (HunkLineKind::Removed, '-'),
+            DiffLineKind::Added => (HunkLineKind::Added, '+'),
+        };
+        let (old, new) = at.as_mut()?;
+        let take = |n: &mut u32| {
+            let here = *n;
+            *n = n.saturating_add(1);
+            here
+        };
+        Some(HunkLine {
+            old_line: (kind != HunkLineKind::Added).then(|| take(old)),
+            new_line: (kind != HunkLineKind::Removed).then(|| take(new)),
+            kind,
+            text: Arc::from(line.text.strip_prefix(mark).unwrap_or(&line.text)),
+        })
+    })
+}
+
 /// Turns a `FileDiff`'s flat unified diff lines into structured hunks with
 /// old and new line numbers, sharing line text via `Arc<str>`.
 pub fn parse_file_diff_hunks(file: &FileDiff) -> Vec<DiffHunk> {
-    let mut hunks = Vec::new();
-    let mut current: Option<(DiffHunk, u32, u32)> = None;
-
-    for line in &file.lines {
-        match line.kind {
-            DiffLineKind::Header => {
-                if let Some((hunk, _, _)) = current.take() {
-                    hunks.push(hunk);
-                }
-                if let Some((old_start, new_start)) = parse_hunk_header(&line.text) {
-                    current = Some((
-                        DiffHunk {
-                            header: Arc::from(line.text.as_str()),
-                            lines: Vec::new(),
-                        },
-                        old_start,
-                        new_start,
-                    ));
-                }
-            }
-            DiffLineKind::Context => {
-                let Some((hunk, old_cur, new_cur)) = current.as_mut() else {
-                    // Metadata before the first hunk (mode, rename, binary notice).
-                    continue;
-                };
-                if line.text.starts_with("\\ No newline at end of file") {
-                    // Git no-newline marker does not consume old or new line numbers.
-                    continue;
-                }
-                let text = Arc::from(line.text.strip_prefix(' ').unwrap_or(&line.text));
-                hunk.lines.push(HunkLine {
-                    old_line: Some(*old_cur),
-                    new_line: Some(*new_cur),
-                    kind: HunkLineKind::Context,
-                    text,
-                });
-                *old_cur = old_cur.saturating_add(1);
-                *new_cur = new_cur.saturating_add(1);
-            }
-            DiffLineKind::Removed => {
-                let Some((hunk, old_cur, _)) = current.as_mut() else {
-                    continue;
-                };
-                let text = Arc::from(line.text.strip_prefix('-').unwrap_or(&line.text));
-                hunk.lines.push(HunkLine {
-                    old_line: Some(*old_cur),
-                    new_line: None,
-                    kind: HunkLineKind::Removed,
-                    text,
-                });
-                *old_cur = old_cur.saturating_add(1);
-            }
-            DiffLineKind::Added => {
-                let Some((hunk, _, new_cur)) = current.as_mut() else {
-                    continue;
-                };
-                let text = Arc::from(line.text.strip_prefix('+').unwrap_or(&line.text));
-                hunk.lines.push(HunkLine {
-                    old_line: None,
-                    new_line: Some(*new_cur),
-                    kind: HunkLineKind::Added,
-                    text,
-                });
-                *new_cur = new_cur.saturating_add(1);
-            }
+    let mut hunks: Vec<DiffHunk> = Vec::new();
+    for (raw, line) in file.lines.iter().zip(number_diff_lines(&file.lines)) {
+        if let Some(line) = line {
+            hunks.last_mut().expect("numbered lines follow a hunk header").lines.push(line);
+        } else if raw.kind == DiffLineKind::Header && parse_hunk_header(&raw.text).is_some() {
+            hunks.push(DiffHunk { header: Arc::from(raw.text.as_str()), lines: Vec::new() });
         }
     }
-
-    if let Some((hunk, _, _)) = current {
-        hunks.push(hunk);
-    }
-
     hunks
 }
 
@@ -3690,6 +3656,27 @@ index 1111111..2222222 100644
         assert_eq!(hunks[1].lines[1].new_line, None);
         assert_eq!(hunks[1].lines[2].old_line, None);
         assert_eq!(hunks[1].lines[2].new_line, Some(42));
+    }
+
+    #[test]
+    fn raw_diff_lines_are_numbered_in_place() {
+        let line = |kind, text: &str| DiffLine { kind, text: text.into() };
+        let lines = [
+            line(DiffLineKind::Context, "index 1..2"),
+            line(DiffLineKind::Header, "@@ -10,3 +20,3 @@"),
+            line(DiffLineKind::Context, " a"),
+            line(DiffLineKind::Removed, "-b"),
+            line(DiffLineKind::Context, "\\ No newline at end of file"),
+            line(DiffLineKind::Added, "+-c"),
+            line(DiffLineKind::Header, "@@ -40 +50 @@"),
+            line(DiffLineKind::Added, "+d"),
+        ];
+        let got: Vec<_> = number_diff_lines(&lines).map(|l| l.map(|l| (l.old_line, l.new_line, l.text.to_string()))).collect();
+        let at = |old, new, text: &str| Some((old, new, text.to_string()));
+        assert_eq!(
+            got,
+            [None, None, at(Some(10), Some(20), "a"), at(Some(11), None, "b"), None, at(None, Some(21), "-c"), None, at(None, Some(50), "d")]
+        );
     }
 
     #[test]

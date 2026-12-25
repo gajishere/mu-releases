@@ -4,7 +4,9 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../errors.dart';
 import '../material.dart';
+import '../motion.dart';
 import '../theme.dart';
+import '../widgets/chat_extras.dart';
 import '../widgets/common.dart';
 import '../widgets/session_actions.dart';
 import '../widgets/pressable.dart';
@@ -99,7 +101,12 @@ class _MarkdownViewState extends State<MarkdownView> {
           child: Text.rich(_rich(context, b.spans, hs)),
         );
       case MdCode():
+        if (b.lang == 'mu_research_plan') return ResearchPlanCard(b.code);
         return _CodeBlock(code: b.code, lang: b.lang, closed: b.closed);
+      case MdTable():
+        return _table(context, b, base);
+      case MdImage():
+        return MuPicture(b.src, alt: b.alt);
       case MdList():
         return _list(context, b, base);
       case MdQuote():
@@ -121,6 +128,37 @@ class _MarkdownViewState extends State<MarkdownView> {
         return Divider(height: MuSpace.x4, color: MuColors.lineStrong);
     }
   }
+
+  /// Columns as wide as their text up to a limit; a table wider than the screen scrolls sideways.
+  Widget _table(BuildContext context, MdTable t, TextStyle base) => Align(
+        alignment: Alignment.centerLeft,
+        child: Container(
+        decoration: BoxDecoration(borderRadius: MuRadius.rMd, border: Border.all(color: MuColors.lineStrong)),
+        clipBehavior: Clip.antiAlias,
+        child: SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Table(
+            defaultColumnWidth: const _CellWidth(),
+            border: TableBorder(horizontalInside: BorderSide(color: MuColors.line)),
+            children: [
+              for (final (i, row) in t.rows.indexed)
+                TableRow(
+                  decoration: i == 0 ? BoxDecoration(color: MuColors.bg2) : null,
+                  children: [
+                    for (final (k, cell) in row.indexed)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: MuSpace.x3, vertical: MuSpace.x2),
+                        child: Text.rich(
+                          _rich(context, cell, base.copyWith(fontSize: 14, height: 1.35, fontWeight: i == 0 ? FontWeight.w600 : null)),
+                          textAlign: t.right.contains(k) ? TextAlign.right : TextAlign.left,
+                        ),
+                      ),
+                  ],
+                ),
+            ],
+          ),
+        ),
+      ));
 
   Widget _list(BuildContext context, MdList l, TextStyle base) {
     final rows = <Widget>[];
@@ -190,14 +228,12 @@ class _MarkdownViewState extends State<MarkdownView> {
 Future<void> showLink(BuildContext context, String url) {
   final uri = Uri.tryParse(url);
   final web = uri != null && (uri.scheme == 'https' || uri.scheme == 'http') && uri.host.isNotEmpty;
-  return showModalBottomSheet<void>(
-    context: context,
-    isScrollControlled: true,
-    builder: (ctx) => SafeArea(
+  return showMuSheet<void>(
+    context,
+    (ctx) => MuSheet(
+      title: web ? uri.host : 'Link',
       child: Column(
-        mainAxisSize: MainAxisSize.min,
         children: [
-          const SheetHandle(),
           Padding(
             padding: const EdgeInsets.fromLTRB(MuSpace.x5, MuSpace.x1, MuSpace.x5, MuSpace.x3),
             child: Text(url, style: MuText.bodySmall, maxLines: 6, overflow: TextOverflow.ellipsis),
@@ -215,11 +251,23 @@ Future<void> showLink(BuildContext context, String url) {
             Navigator.pop(ctx);
             copyWithToast(context, url, what: 'Link copied');
           }),
-          const SizedBox(height: MuSpace.x2),
         ],
       ),
     ),
   );
+}
+
+/// As wide as the longest cell, at most 240 px: longer text wraps.
+class _CellWidth extends IntrinsicColumnWidth {
+  const _CellWidth();
+
+  @override
+  double minIntrinsicWidth(Iterable<RenderBox> cells, double containerWidth) =>
+      super.minIntrinsicWidth(cells, containerWidth).clamp(0, 240);
+
+  @override
+  double maxIntrinsicWidth(Iterable<RenderBox> cells, double containerWidth) =>
+      super.maxIntrinsicWidth(cells, containerWidth).clamp(0, 240);
 }
 
 class _CodeBlock extends StatelessWidget {

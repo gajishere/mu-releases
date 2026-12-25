@@ -2,7 +2,7 @@
 
 mu runs coding agents that can execute commands and edit files, so security problems matter here.
 
-**Please don't report them in a public issue.** Use [Report a vulnerability](https://github.com/gajishere/mu-releases/security/advisories/new) instead; only the maintainer sees it. Say what an attacker could do, the steps, and your mu version.
+**Please don't report them in a public issue.** Use [Report a vulnerability](https://github.com/gajishere/mu/security/advisories/new) instead; only the maintainer sees it. Say what an attacker could do, the steps, and your mu version.
 
 Most useful are ways around what mu promises:
 

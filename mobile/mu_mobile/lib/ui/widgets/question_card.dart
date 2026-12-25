@@ -167,11 +167,14 @@ class _QuestionCardBodyState extends State<QuestionCardBody> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         mainAxisSize: MainAxisSize.min,
         children: [
+          if (q.header.isNotEmpty) Text(q.header, style: MuText.caption),
           Text(q.question, style: MuText.headline),
           const SizedBox(height: MuSpace.x2),
-          for (final o in q.options)
+          for (final (i, o) in q.options.indexed)
             _Option(
               label: o,
+              detail: i < q.descriptions.length ? q.descriptions[i] : '',
+              recommended: i == q.recommended,
               multi: q.multiSelect,
               selected: _picked[_idx].contains(o),
               onTap: _busy || !connected ? null : () => _toggle(q, o),
@@ -269,9 +272,9 @@ class _QuestionCardBodyState extends State<QuestionCardBody> {
 }
 
 class _Option extends StatelessWidget {
-  const _Option({required this.label, required this.multi, required this.selected, required this.onTap});
-  final String label;
-  final bool multi, selected;
+  const _Option({required this.label, required this.detail, required this.recommended, required this.multi, required this.selected, required this.onTap});
+  final String label, detail;
+  final bool recommended, multi, selected;
   final VoidCallback? onTap;
 
   @override
@@ -284,7 +287,7 @@ class _Option extends StatelessWidget {
       child: Pressable(
         onTap: onTap,
         selected: selected,
-        semanticLabel: '$label, ${selected ? 'selected' : 'not selected'}',
+        semanticLabel: '$label${recommended ? ', recommended' : ''}${detail.isEmpty ? '' : '. $detail'}, ${selected ? 'selected' : 'not selected'}',
         child: Container(
           width: double.infinity,
           padding: const EdgeInsets.symmetric(horizontal: MuSpace.x3, vertical: MuSpace.x2),
@@ -297,7 +300,21 @@ class _Option extends StatelessWidget {
             children: [
               Icon(icon, size: 20, color: selected ? MuColors.ink1 : MuColors.ink3),
               const SizedBox(width: MuSpace.x3),
-              Expanded(child: Text(label, style: MuText.body)),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text.rich(
+                      TextSpan(children: [
+                        TextSpan(text: label),
+                        if (recommended) TextSpan(text: '  Recommended', style: MuText.caption.copyWith(color: MuColors.ink2)),
+                      ]),
+                      style: MuText.body,
+                    ),
+                    if (detail.isNotEmpty) Text(detail, style: MuText.caption),
+                  ],
+                ),
+              ),
             ],
           ),
         ),

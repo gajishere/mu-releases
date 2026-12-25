@@ -2,6 +2,24 @@
 
 All notable changes to mu are listed here. Versions follow [semantic versioning](https://semver.org).
 
+## 0.5.7 (2026-12-26)
+
+### New
+- **Claude Opus 5.6 and Sonnet 5.6** are in the model list, on the PC and on the phone. Opus and Sonnet 5.5 are still there as older models. Sessions set to the newest Opus or Sonnet now say 5.6.
+- **Comment on lines in the changes panel (`Ctrl+D`).** Click a line or drag over several, write a note, and send all notes to the agent at once.
+- **Agents can ask to work in another folder.** A card names the folder, and the session moves only when you say yes. A session without a folder has a **Choose folder…** button.
+
+### Better
+- **Running sessions are always at the top of the list**, above pinned ones.
+- **The dot beside a session is a status light.** It pulses slowly while the agent works. Yellow means it waits for you, green that it finished, red that it failed. Green and red go away once you have opened the session and moved on.
+- **A new session is ready to type in.** The message box has the focus right away.
+- **Pi's workers get your `.env` files too**, and everything else listed in `.worktreeinclude`.
+- **`Ctrl+L` jumps to the message box.** Live View is now `Ctrl+Shift+L`.
+- **Check the work** takes one row instead of three.
+
+### Fixes
+- Sessions started from the phone get a real name instead of "Session 12".
+
 ## 0.5.6 (2026-12-25)
 
 ### Fixes

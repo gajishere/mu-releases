@@ -21,6 +21,7 @@ class MuButton extends StatelessWidget {
     this.kind = MuButtonKind.secondary,
     this.loading = false,
     this.expand = false,
+    this.pill = false,
     this.semanticLabel,
     this.armProgress,
   });
@@ -30,6 +31,9 @@ class MuButton extends StatelessWidget {
   final IconData? icon;
   final MuButtonKind kind;
   final bool loading, expand;
+
+  /// Fully round ends, for a button that floats over a list.
+  final bool pill;
   final String? semanticLabel;
   final double? armProgress;
 
@@ -101,13 +105,14 @@ class MuButton extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: MuSpace.x4, vertical: MuSpace.x2),
       decoration: BoxDecoration(
         color: bg,
-        borderRadius: MuRadius.rSm,
+        borderRadius: pill ? BorderRadius.circular(24) : MuRadius.rSm,
         border: Border.all(color: border),
       ),
       clipBehavior: armProgress != null ? Clip.antiAlias : Clip.none,
       child: inner,
     );
     final p = Pressable(
+      radius: pill ? 24 : MuRadius.sm,
       onTap: loading || arming ? null : onPressed,
       semanticLabel: semanticLabel ?? label,
       dimDisabled: false,
@@ -127,6 +132,7 @@ class MuIconButton extends StatelessWidget {
     Color? color,
     this.size = 22,
     this.selected,
+    this.filled = false,
   }) : _color = color;
 
   final IconData icon;
@@ -137,6 +143,9 @@ class MuIconButton extends StatelessWidget {
   final double size;
   final bool? selected;
 
+  /// On its own round plate, for the few buttons that stand apart from a row.
+  final bool filled;
+
   @override
   Widget build(BuildContext context) {
     return Pressable(
@@ -144,7 +153,20 @@ class MuIconButton extends StatelessWidget {
       semanticLabel: label,
       selected: selected,
       radius: 24,
-      child: SizedBox(width: 48, height: 48, child: Center(child: Icon(icon, size: size, color: color))),
+      child: SizedBox(
+        width: 48,
+        height: 48,
+        child: Center(
+          child: filled
+              ? Container(
+                  width: 38,
+                  height: 38,
+                  decoration: BoxDecoration(color: MuColors.bg2, shape: BoxShape.circle),
+                  child: Icon(icon, size: size, color: color),
+                )
+              : Icon(icon, size: size, color: color),
+        ),
+      ),
     );
   }
 }
@@ -434,7 +456,7 @@ class SwitchRow extends StatelessWidget {
         padding: const EdgeInsets.symmetric(vertical: MuSpace.x2),
         child: Row(
           children: [
-            if (icon != null) ...[Icon(icon, size: 22, color: MuColors.ink1), const SizedBox(width: MuSpace.x4)],
+            if (icon != null) ...[Icon(icon, size: 20, color: MuColors.ink1), const SizedBox(width: MuSpace.x3)],
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,

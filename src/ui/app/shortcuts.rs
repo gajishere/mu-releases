@@ -17,6 +17,7 @@ gpui_kit::actions!(
         ZoomOut,
         ZoomReset,
         FindInChat,
+        FocusChatBox,
         ShowShortcuts,
     ]
 );
@@ -26,7 +27,7 @@ gpui_kit::actions!(
 #[action(namespace = mu, no_json)]
 pub struct JumpToSession(pub usize);
 
-pub const SHORTCUTS: [(&str, &str); 26] = [
+pub const SHORTCUTS: [(&str, &str); 27] = [
     ("Command Palette", "Ctrl K"),
     ("New session", "Ctrl N"),
     ("New chat", "Ctrl Shift N"),
@@ -36,6 +37,7 @@ pub const SHORTCUTS: [(&str, &str); 26] = [
     ("Jump to a session waiting for you", "Ctrl Shift J"),
     ("Stop active run", "Ctrl ."),
     ("Stop active run (empty composer)", "Esc"),
+    ("Type in the message box", "Ctrl L"),
     ("Find in chat", "Ctrl F"),
     ("Zoom in", "Ctrl ="),
     ("Zoom out", "Ctrl -"),
@@ -45,7 +47,7 @@ pub const SHORTCUTS: [(&str, &str); 26] = [
     ("Toggle Inspector", "Ctrl I"),
     ("Toggle Focus mode", "Ctrl Shift F"),
     ("Toggle Diff lens", "Ctrl D"),
-    ("Toggle Live Browser/Desktop", "Ctrl L"),
+    ("Toggle Live Browser/Desktop", "Ctrl Shift L"),
     ("Toggle File Explorer", "Ctrl E"),
     ("Voice-to-Prompt Dictation", "Ctrl Shift M"),
     ("Toggle Terminal", "Ctrl J"),
@@ -67,6 +69,7 @@ pub fn bindings() -> Vec<gpui_kit::KeyBinding> {
         K::new("ctrl-=", ZoomIn, None),
         K::new("ctrl--", ZoomOut, None),
         K::new("ctrl-0", ZoomReset, None),
+        K::new("ctrl-l", FocusChatBox, None),
         K::new("ctrl-f", FindInChat, None),
         K::new("ctrl-/", ShowShortcuts, None),
     ];
@@ -114,6 +117,19 @@ impl MuApp {
     /// picked project.
     pub(super) fn session_order(&self) -> Vec<usize> {
         self.rail_sections(SessionFilter::All, "").iter().flat_map(|(_, _, rows)| rows.iter().filter(|r| !r.folded_away).map(|r| r.idx)).collect()
+    }
+
+    /// Ctrl+L: back to the chat, ready to type.
+    pub(super) fn focus_chat_box(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_changes_review(cx);
+        if self.has_modal_overlay_open() {
+            return;
+        }
+        if self.research_is_open() {
+            self.close_research(cx);
+        }
+        self.composer_input.update(cx, |s, cx| s.focus(window, cx));
+        cx.notify();
     }
 
     pub(super) fn cycle_session(&mut self, forward: bool, cx: &mut Context<Self>) {

@@ -6,12 +6,12 @@
 
 **Run Claude Code, Codex, Gemini CLI, Grok and Pi side by side, in one calm desktop app.**
 
-[![Latest release](https://img.shields.io/github/v/release/gajishere/mu-releases?label=release&color=F75275&style=flat-square)](https://github.com/gajishere/mu-releases/releases/latest)
-[![Downloads](https://img.shields.io/github/downloads/gajishere/mu-releases/total?color=2b2b2b&style=flat-square)](https://github.com/gajishere/mu-releases/releases)
+[![Latest release](https://img.shields.io/github/v/release/gajishere/mu?label=release&color=F75275&style=flat-square)](https://github.com/gajishere/mu/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/gajishere/mu/total?color=2b2b2b&style=flat-square)](https://github.com/gajishere/mu/releases)
 [![Windows 10 / 11](https://img.shields.io/badge/Windows-10%20%7C%2011-2b2b2b?style=flat-square)](#requirements)
 [![License: MIT](https://img.shields.io/badge/license-MIT-2b2b2b?style=flat-square)](LICENSE)
 
-### [⬇ Download for Windows](https://github.com/gajishere/mu-releases/releases/latest)
+### [⬇ Download for Windows](https://github.com/gajishere/mu/releases/latest)
 
 </div>
 
@@ -48,7 +48,7 @@ It is open source, written in Rust on GPUI: one native exe, no Electron, no brow
 
 ## Install
 
-1. Download **`mu-setup-<version>-x64.exe`** from the [latest release](https://github.com/gajishere/mu-releases/releases/latest).
+1. Download **`mu-setup-<version>-x64.exe`** from the [latest release](https://github.com/gajishere/mu/releases/latest).
 2. Run it. It installs for your user only, so no administrator rights are needed, and adds mu to the Start menu.
 3. Open mu. If no agent CLI is installed yet, mu offers to install the ones you want (or all of them) and opens each one's sign-in.
 
@@ -100,7 +100,7 @@ mu starts Claude Code and Cua Driver with their telemetry switched off.
 
 ## Feedback
 
-Found a bug or want something? [Open an issue](https://github.com/gajishere/mu-releases/issues/new/choose). If mu crashed, attach `crash.log` from the data folder. Read through it first: it holds the technical error, which can include file paths or bits of text.
+Found a bug or want something? [Open an issue](https://github.com/gajishere/mu/issues/new/choose). If mu crashed, attach `crash.log` from the data folder. Read through it first: it holds the technical error, which can include file paths or bits of text.
 
 See the [changelog](CHANGELOG.md) for what changed in each version, and the [guide](docs/guide.md) for how everything works in detail.
 
@@ -109,7 +109,7 @@ See the [changelog](CHANGELOG.md) for what changed in each version, and the [gui
 You need Windows 10 or 11, Git and [Rust](https://rustup.rs) 1.91 or newer with the Visual Studio C++ build tools (*Desktop development with C++*).
 
 ```powershell
-git clone https://github.com/gajishere/mu-releases mu
+git clone https://github.com/gajishere/mu
 cd mu
 cargo run --release --locked
 ```

@@ -15,7 +15,8 @@ use uuid::Uuid;
 use crate::model::{DiffLineKind, FlightEntry, ImageAttachment, Session, SessionMode};
 
 use super::remote_cmds::{self, err_reply, ok_reply};
-use super::remote_wire::{ActionsWire, HeldWire, head_str, json_len};
+use super::chat_view::make_chat;
+use super::remote_wire::{ActionsWire, CheckWire, HeldWire, head_str, json_len};
 use super::runtime_perf::{PendingQuestionWire, question_wire};
 use super::{ComposerDraft, MuApp, PendingQuestion, QueuedPrompt};
 
@@ -66,7 +67,7 @@ fn restored_idx(sessions: &[Session], desktop_id: &str, old_idx: usize, old_len:
 /// Commands that act on one session and accept `target:true`.
 fn is_session_scoped(action: &str) -> bool {
     remote_cmds::GUARDED_ACTIONS.contains(&action)
-        || matches!(action, "worker_output" | "entries_before")
+        || matches!(action, "worker_output" | "entries_before" | "tool_details" | "media")
 }
 
 /// The session a command acts on (`None`: it is not about one session), or the refusal.
@@ -178,7 +179,13 @@ pub(super) fn needs_you_json<'a>(
                 command_truncated: a.command.len() > NEEDS_YOU_COMMAND_CAP,
             }),
             approval_queued: approvals_queued(&s.id),
-            question: question.map(question_wire).filter(|q| {
+            question: question.map(question_wire).map(|mut q| {
+                // Explanations are the first thing to go when the question is too big.
+                if json_len(&q) > NEEDS_YOU_QUESTION_CAP {
+                    q.drop_descriptions();
+                }
+                q
+            }).filter(|q| {
                 let len = json_len(q);
                 let fits = len <= NEEDS_YOU_QUESTION_CAP
                     && question_bytes + len <= NEEDS_YOU_QUESTIONS_TOTAL;
@@ -397,6 +404,28 @@ struct RunState {
     /// Plan mode and the last thing is a finished answer (the desktop's "Execute Plan" bar).
     plan_ready: bool,
     has_prompt: bool,
+    has_folder: bool,
+    /// A check of the work is running.
+    checking: bool,
+}
+
+/// `chat_to_project{folder}`: only for an idle chat, and only to a folder `folders` returns.
+fn chat_to_project_check(sess: &Session, running: bool, params: &Value, sessions: &[Session]) -> Result<PathBuf, Value> {
+    if !sess.chat {
+        return Err(err_reply("not_a_chat"));
+    }
+    let folder = folder_param(params, sessions)?
+        .filter(|f| !f.is_empty())
+        .ok_or_else(|| err_reply("folder_not_allowed"))?;
+    if running {
+        return Err(err_reply("run_active"));
+    }
+    Ok(folder.into())
+}
+
+/// The reply suggestion the phone shows: none while something else waits for the user or runs.
+fn shown_suggestion(suggestion: Option<&String>, approval: bool, question: bool, running: bool) -> Option<String> {
+    suggestion.filter(|_| !approval && !question && !running).cloned()
 }
 
 fn run_action_check(kind: &str, st: RunState) -> Result<(), &'static str> {
@@ -409,6 +438,9 @@ fn run_action_check(kind: &str, st: RunState) -> Result<(), &'static str> {
         "retry" if !st.has_prompt => Err("nothing_to_retry"),
         "review" | "retry" | "execute_plan" if st.fs_busy => Err("busy"),
         "review" | "retry" | "execute_plan" => Ok(()),
+        "check" if !st.has_folder => Err("no_folder"),
+        "check" if st.checking || st.fs_busy => Err("busy"),
+        "check" => Ok(()),
         _ => Err("unknown_kind"),
     }
 }
@@ -445,6 +477,8 @@ pub(super) struct SnapshotData {
     pub held: Vec<HeldWire>,
     pub actions: ActionsWire,
     pub queued: usize,
+    pub suggestion: Option<String>,
+    pub check: Option<CheckWire>,
 }
 
 impl MuApp {
@@ -464,6 +498,8 @@ impl MuApp {
             plan_mode: sess.mode() == SessionMode::Plan,
             plan_ready: plan_ready(sess),
             has_prompt: retry_text(&sess.entries).is_some(),
+            has_folder: sess.has_folder(),
+            checking: self.proofs.status(sid).1,
         }
     }
 
@@ -474,6 +510,9 @@ impl MuApp {
         let held = self.held_queue.get(&shown_id).map(Vec::as_slice).unwrap_or_default();
         let queued = held.len()
             + self.active_runs.get(&shown_id).map_or(0, |r| r.queued_count);
+        let shown = self.session_by_id(&shown_id);
+        // The button also wants something to look at: changes, or an earlier check.
+        let has_work = self.proofs.status(&shown_id).0 || shown.is_some_and(|s| !s.diffs.is_empty());
         SnapshotData {
             needs_you: needs_you_json(
                 &self.sessions,
@@ -487,8 +526,16 @@ impl MuApp {
                 review: run_action_check("review", st).is_ok(),
                 retry: run_action_check("retry", st).is_ok(),
                 execute_plan: run_action_check("execute_plan", st).is_ok(),
+                check: has_work && run_action_check("check", st).is_ok(),
             },
             queued,
+            suggestion: shown_suggestion(
+                self.reply_suggestions.get(&shown_id),
+                shown.is_some_and(|s| s.pending_approval.is_some()),
+                self.pending_questions.contains_key(&shown_id),
+                st.running,
+            ),
+            check: self.proofs.wire(&shown_id),
             shown_id,
             desktop_id,
         }
@@ -633,6 +680,38 @@ impl MuApp {
                 }
             }
             "run_action" => self.run_action(str_param("kind"), cx),
+            "chat_to_project" => {
+                let sid = self.active_session().id.clone();
+                let folder = match chat_to_project_check(
+                    self.active_session(),
+                    self.active_runs.contains_key(&sid),
+                    params,
+                    &self.sessions,
+                ) {
+                    Ok(f) => f,
+                    Err(reply) => return Some(reply),
+                };
+                self.apply_workspace_folder(sid, folder, cx);
+                // Refused: a file operation is running in that folder.
+                if self.active_session().chat {
+                    err_reply("busy")
+                } else {
+                    ok_reply()
+                }
+            }
+            "start_task" => match self.start_side_task(str_param("task_id"), cx) {
+                Ok(sid) => json!({"ok": true, "session_id": sid}),
+                Err(code) => err_reply(code),
+            },
+            "dismiss_task" => {
+                let id = str_param("task_id");
+                if self.active_session().side_tasks.iter().any(|t| t.id == id) {
+                    self.dismiss_side_task(id, cx);
+                    ok_reply()
+                } else {
+                    err_reply("task_not_found")
+                }
+            }
             _ => return None,
         })
     }
@@ -712,6 +791,10 @@ impl MuApp {
             return err_reply(code);
         }
         match kind {
+            "check" => match self.start_check(&sid, cx) {
+                Ok(()) => ok_reply(),
+                Err(_) => err_reply("busy"),
+            },
             "review" => {
                 self.trigger_diff_review(cx);
                 ok_reply()
@@ -743,23 +826,41 @@ impl MuApp {
         params: &Value,
         cx: &mut gpui_kit::Context<Self>,
     ) -> Value {
+        let chat = params.get("chat") == Some(&json!(true));
+        // A chat has no folder, whatever was sent.
         let folder = match folder_param(params, &self.sessions) {
+            _ if chat => Ok(Some(String::new())),
+            other => other,
+        };
+        let folder = match folder {
             Ok(f) => f,
             Err(reply) => return reply,
         };
         if params.get("background") != Some(&json!(true)) {
             self.set_remote_view(None);
             match folder {
+                _ if chat => {
+                    self.disarm_confirmations();
+                    self.new_chat(cx);
+                }
                 None => self.create_session(cx),
                 Some(f) => {
                     self.disarm_confirmations();
                     self.create_session_with_folder((!f.is_empty()).then(|| f.into()), cx);
                 }
             }
+            // Someone may be typing at the desktop.
+            self.focus_new_session = false;
             return json!({"ok": true, "state": self.remote_state_value()});
         }
         let dir = folder.unwrap_or_else(|| self.active_session().working_dir.clone());
         let sid = self.new_background_session(dir, cx);
+        if chat {
+            if let Some(sess) = self.session_by_id_mut(&sid) {
+                make_chat(sess);
+            }
+            self.persist_session(&sid, cx);
+        }
         self.set_remote_view(Some(sid.clone()));
         json!({"ok": true, "session_id": sid})
     }

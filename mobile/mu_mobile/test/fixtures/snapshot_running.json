@@ -1,6 +1,7 @@
 {
   "active_session": {
     "actions": {
+      "check": false,
       "execute_plan": false,
       "retry": false,
       "review": false
@@ -74,7 +75,7 @@
         "changed_files": 1,
         "duration_ms": 9000,
         "id": "w1",
-        "model": "Claude Sonnet 5.5",
+        "model": "Claude Sonnet 5.6",
         "preview": "Editing src/ui/settings.rs",
         "provider": "claude",
         "role": "Coder",
@@ -150,7 +151,7 @@
         "changed_files": 1,
         "duration_ms": 9000,
         "id": "w2",
-        "model": "Claude Sonnet 5.5",
+        "model": "Claude Sonnet 5.6",
         "preview": "Editing src/ui/settings.rs",
         "provider": "claude",
         "role": "Tester",
@@ -194,7 +195,7 @@
       "total_ms": 6100,
       "tracks": [
         {
-          "model": "Claude Opus 5.5",
+          "model": "Claude Opus 5.6",
           "model_ms": 2800,
           "name": "Orchestrator",
           "outcome": "running",
@@ -231,7 +232,7 @@
           "workers_ms": 3800
         },
         {
-          "model": "Claude Sonnet 5.5",
+          "model": "Claude Sonnet 5.6",
           "model_ms": 3000,
           "name": "Coder",
           "outcome": "running",
@@ -258,7 +259,7 @@
           "workers_ms": 0
         },
         {
-          "model": "Claude Sonnet 5.5",
+          "model": "Claude Sonnet 5.6",
           "model_ms": 400,
           "name": "Tester",
           "outcome": "failed",
@@ -292,6 +293,7 @@
       ]
     },
     "branch": "main",
+    "check": null,
     "checklist": [
       {
         "status": "done",
@@ -326,7 +328,7 @@
           "target": "src/ui/settings.rs",
           "verb": "Edit"
         },
-        "model": "Claude Sonnet 5.5",
+        "model": "Claude Sonnet 5.6",
         "parent_id": "t-lead",
         "prompt_id": "p-1",
         "provider": "claude",
@@ -347,7 +349,7 @@
           "target": "cargo test",
           "verb": "Bash"
         },
-        "model": "Claude Sonnet 5.5",
+        "model": "Claude Sonnet 5.6",
         "parent_id": "t-lead",
         "prompt_id": "p-1",
         "provider": "claude",
@@ -396,7 +398,7 @@
         "effort": "Med",
         "id": "t-lead",
         "kind": "turn",
-        "model": "Claude Opus 5.5",
+        "model": "Claude Opus 5.6",
         "provider": "claude",
         "role": "Orchestrator",
         "streaming": true,
@@ -407,10 +409,18 @@
         "tokens_per_sec": 38.5,
         "tools": [
           {
+            "added": 0,
+            "details": false,
+            "id": "tc-Read-src/ui/settings.rs",
+            "removed": 0,
             "target": "src/ui/settings.rs",
             "verb": "Read"
           },
           {
+            "added": 0,
+            "details": false,
+            "id": "tc-Grep-SettingsPage",
+            "removed": 0,
             "target": "SettingsPage",
             "verb": "Grep"
           }
@@ -426,17 +436,18 @@
       "wait": "workers",
       "workers_ms": 3800
     },
+    "mode": "build",
     "nodes": [
       {
         "effort": "High",
-        "model": "Claude Opus 5.5",
+        "model": "Claude Opus 5.6",
         "role": "Lead",
         "sandbox": "main",
         "trigger": "entry"
       },
       {
         "effort": "Med",
-        "model": "Claude Sonnet 5.5",
+        "model": "Claude Sonnet 5.6",
         "role": "Worker",
         "sandbox": "worktree",
         "trigger": "on delegate"
@@ -454,6 +465,8 @@
     "pending_question": null,
     "project": "demo",
     "queued": 1,
+    "side_tasks": [],
+    "suggestion": null,
     "title": "Refactor settings page",
     "truncated_older": false,
     "working_dir": "C:/repo/demo"
@@ -487,7 +500,13 @@
     "diffs",
     "held_queue",
     "run_actions",
-    "missed"
+    "missed",
+    "chat",
+    "modes",
+    "tasks",
+    "tool_details",
+    "media",
+    "check"
   ],
   "desktop_session_id": "sess-running",
   "needs_you": [],
@@ -505,7 +524,9 @@
     {
       "archived": false,
       "branch": "main",
+      "chat": false,
       "id": "sess-pinned",
+      "mode": "build",
       "needs_input": true,
       "pinned": true,
       "project": "demo",
@@ -517,7 +538,9 @@
     {
       "archived": false,
       "branch": "main",
+      "chat": false,
       "id": "sess-running",
+      "mode": "build",
       "needs_input": false,
       "pinned": false,
       "project": "demo",
@@ -529,7 +552,9 @@
     {
       "archived": true,
       "branch": "main",
+      "chat": false,
       "id": "sess-archived",
+      "mode": "build",
       "needs_input": false,
       "pinned": false,
       "project": "demo",

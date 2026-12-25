@@ -1167,7 +1167,7 @@ mod tests {
             id: "t1".into(),
             role: "Lead".into(),
             kind: crate::model::AgentRoleKind::Lead,
-            model: crate::model::ModelSpec::opus_5_5(),
+            model: crate::model::ModelSpec::opus(),
             effort: crate::model::EffortLevel::High,
             ultracode: false,
             worker_badge: Some("w1".into()),
@@ -1582,7 +1582,7 @@ mod tests {
         assert!(loaded.notice.is_none());
         assert_eq!(loaded.sessions.len(), 1);
         let got = &loaded.sessions[0];
-        let opus = crate::model::ModelSpec::opus_5_5();
+        let opus = crate::model::ModelSpec::opus();
         assert_eq!(got.nodes[0].model.display_name, opus.display_name);
         assert_eq!(got.nodes[0].model.pi_model_id, opus.pi_model_id);
         assert_eq!(got.nodes[0].model.provider, opus.provider);

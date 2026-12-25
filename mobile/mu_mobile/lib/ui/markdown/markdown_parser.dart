@@ -46,6 +46,18 @@ class MdQuote extends MdBlock {
   final List<MdBlock> blocks;
 }
 
+/// Rows of cells; the first row is the head. [right]: columns whose text is aligned right.
+class MdTable extends MdBlock {
+  const MdTable(this.rows, this.right);
+  final List<List<List<MdSpan>>> rows;
+  final Set<int> right;
+}
+
+class MdImage extends MdBlock {
+  const MdImage(this.src, this.alt);
+  final String src, alt;
+}
+
 class MdRule extends MdBlock {
   const MdRule();
 }
@@ -118,6 +130,21 @@ final _fenceRe = RegExp(r'^ {0,3}(`{3,}|~{3,})\s*([^\s`]*)');
 final _headRe = RegExp(r'^ {0,3}(#{1,6})\s+(.*?)(?:\s+#+)?\s*$');
 final _ruleRe = RegExp(r'^ {0,3}([-*_])(?:\s*\1){2,}\s*$');
 final _quoteRe = RegExp(r'^ {0,3}>');
+final _imageRe = RegExp(r'''!\[([^\]]*)\]\(<?([^)>]+?)>?(?:\s+"[^"]*")?\)''');
+final _imageLineRe = RegExp(r'^\s*(?:!\[[^\]]*\]\([^)]+\)\s*)+$');
+final _tableRuleRe = RegExp(r'^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$');
+
+bool _startsTable(List<String> l, int i) =>
+    i + 1 < l.length && l[i].contains('|') && l[i + 1].contains('|') && _tableRuleRe.hasMatch(l[i + 1]);
+
+/// The cells of one table line; `\\|` is a bar inside a cell.
+List<String> _cells(String line) {
+  var s = line.trim();
+  if (s.startsWith('|')) s = s.substring(1);
+  if (s.endsWith('|') && !s.endsWith(r'\|')) s = s.substring(0, s.length - 1);
+  return [for (final c in s.split(RegExp(r'(?<!\\)\|'))) c.trim().replaceAll(r'\|', '|')];
+}
+
 final _listRe = RegExp(r'^(\s*)([-*+]|\d{1,9}[.)])\s+(.*)$');
 
 bool _startsBlock(String l) =>
@@ -129,6 +156,9 @@ bool _startsBlock(String l) =>
 
 class _Li {
   _Li(this.indent, this.ordered, this.number, this.text);
+
+  /// Code blocks and tables that belong to the item.
+  final List<MdBlock> blocks = [];
   final int indent;
   final bool ordered;
   final int number;
@@ -213,6 +243,20 @@ List<MdBlock> _blocks(List<String> lines, [List<int>? starts]) {
           } else {
             break;
           }
+        } else if (l.startsWith(' ') && _fenceRe.hasMatch(l.trimLeft())) {
+          // Code inside an item: up to its closing fence, without the item's indent.
+          final indent = l.length - l.trimLeft().length;
+          final open = _fenceRe.firstMatch(l.trimLeft())!;
+          final body = <String>[];
+          var closed = false;
+          i++;
+          while (i < lines.length && !closed) {
+            final c = lines[i++];
+            final t = c.trim();
+            closed = t.startsWith(open.group(1)!) && t.replaceAll(open.group(1)![0], '').isEmpty;
+            if (!closed) body.add(c.substring((c.length - c.trimLeft().length).clamp(0, indent)));
+          }
+          items.last.blocks.add(MdCode(open.group(2) ?? '', body.join('\n'), closed: closed));
         } else if (l.startsWith(' ') && items.isNotEmpty && !_startsBlock(l.trimLeft())) {
           items.last.text += ' ${l.trim()}';
           i++;
@@ -231,8 +275,29 @@ List<MdBlock> _blocks(List<String> lines, [List<int>? starts]) {
       }
       continue;
     }
+    if (_startsTable(lines, i)) {
+      final head = _cells(line);
+      final rule = _cells(lines[i + 1]);
+      final rows = [[for (final c in head) parseInline(c)]];
+      i += 2;
+      while (i < lines.length && lines[i].contains('|') && lines[i].trim().isNotEmpty) {
+        final c = _cells(lines[i]);
+        // Every row as wide as the head: short ones are filled up, extra cells dropped.
+        rows.add([for (var k = 0; k < head.length; k++) k < c.length ? parseInline(c[k]) : const <MdSpan>[]]);
+        i++;
+      }
+      out.add(MdTable(rows, {for (final (k, r) in rule.indexed) if (r.endsWith(':') && !r.startsWith(':')) k}));
+      continue;
+    }
+    if (_imageLineRe.hasMatch(line)) {
+      for (final m in _imageRe.allMatches(line)) {
+        out.add(MdImage(m.group(2)!.trim(), m.group(1)!));
+      }
+      i++;
+      continue;
+    }
     final para = <String>[];
-    while (i < lines.length && lines[i].trim().isNotEmpty && (para.isEmpty || !_startsBlock(lines[i]))) {
+    while (i < lines.length && lines[i].trim().isNotEmpty && (para.isEmpty || !(_startsBlock(lines[i]) || _startsTable(lines, i) || _imageLineRe.hasMatch(lines[i])))) {
       para.add(lines[i].trim());
       i++;
     }
@@ -256,7 +321,7 @@ List<MdBlock> _blocks(List<String> lines, [List<int>? starts]) {
       i = j > i ? j : i + 1;
       continue;
     }
-    items.add(MdItem(parseInline(li.text)));
+    items.add(MdItem(parseInline(li.text))..children.addAll(li.blocks));
     i++;
   }
   return (MdList(ordered: ordered, start: start, items: items), i);

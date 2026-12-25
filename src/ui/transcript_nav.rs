@@ -1500,7 +1500,7 @@ mod tests {
             id: id.to_string(),
             role: role.to_string(),
             kind: AgentRoleKind::Lead,
-            model: ModelSpec::opus_5_5(),
+            model: ModelSpec::opus(),
             effort: EffortLevel::Medium,
             ultracode: false,
             worker_badge: None,

@@ -8,14 +8,16 @@ use std::ops::Range;
 
 use gpui_kit::{
     AnyElement, AvailableSpace, Context, ElementId, InteractiveElement as _, IntoElement,
-    MouseButton, ParentElement as _, Pixels, SharedString, StatefulInteractiveElement as _,
+    MouseButton, MouseDownEvent, MouseMoveEvent, ParentElement as _, Pixels, Rgba, SharedString, StatefulInteractiveElement as _,
     Styled, TextRun, TextStyle, Window, canvas,
     component::{StyledExt as _, scroll::ScrollableElement as _, tooltip::Tooltip},
     container_query, div, point, prelude::FluentBuilder as _, px, rems, size,
 };
 
 use super::MuApp;
+use super::review_comments::LineComment;
 use super::review_view::diffs_quick_sig;
+use crate::git;
 use crate::model::{DiffLineKind, FileDiff};
 use crate::ui::review::diff_content_hash;
 
@@ -86,6 +88,10 @@ impl DiffRows {
 
     fn row_top(&self, file: usize, row: usize) -> u64 {
         self.tops[file] + self.files[file].row_top(row, &self.metrics)
+    }
+
+    pub(super) fn file_with(&self, hash: u64) -> Option<usize> {
+        self.files.iter().position(|f| f.hash == hash)
     }
 
     /// The rows that touch `top..bottom`, as `(file, rows)`.
@@ -284,7 +290,11 @@ impl MuApp {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let p = self.palette();
-        let diffs = &self.active_session().diffs;
+        let sess = self.active_session();
+        let diffs = &sess.diffs;
+        let comments = self.review.comments.get(&sess.id).map(Vec::as_slice).unwrap_or_default();
+        let pick = self.review.drawer_pick.filter(|_| self.review_draft().is_some());
+        let interactive = !self.has_modal_overlay_open();
         div()
             .w_full()
             .flex()
@@ -293,13 +303,27 @@ impl MuApp {
             .children(shown.into_iter().filter_map(|(fi, rows)| {
                 let file: &FileDiff = diffs.get(fi)?;
                 let lines = rows.start.max(1) - 1..rows.end - 1;
+                let hash = self.diff_rows.files.get(fi)?.hash;
+                let path = self.drawer_path(fi)?;
+                let on_file: Vec<&LineComment> = comments.iter().filter(|c| c.path == path).collect();
+                let commented: Vec<bool> = if on_file.is_empty() {
+                    Vec::new()
+                } else {
+                    git::number_diff_lines(&file.lines[..lines.end.min(file.lines.len())])
+                        .map(|l| l.is_some_and(|l| on_file.iter().any(|c| c.covers(&l))))
+                        .collect()
+                };
+                let first = lines.start;
                 Some(
                     div()
                         .flex()
                         .flex_col()
                         .gap_1()
                         .when(rows.start == 0, |d| d.child(self.render_diff_file_header(fi, cx)))
-                        .children(file.lines.get(lines).unwrap_or_default().iter().map(|dl| {
+                        .children(file.lines.get(lines).unwrap_or_default().iter().enumerate().map(|(i, dl)| {
+                            let row = first + i;
+                            let picked = pick.is_some_and(|(h, a, b)| h == hash && (a.min(b)..=a.max(b)).contains(&row));
+                            let marked = picked || commented.get(row) == Some(&true);
                             let (bg, fg) = match dl.kind {
                                 DiffLineKind::Header => (p.bg_0, p.ink_3),
                                 DiffLineKind::Added => (p.diff_add_bg, p.diff_add_fg),
@@ -311,11 +335,42 @@ impl MuApp {
                                 .bg(bg)
                                 .text_size(LINE_TEXT)
                                 .text_color(fg)
+                                .relative()
+                                // Over the red or green, so that stays readable.
+                                .when(picked, |d| d.child(div().absolute().inset_0().bg(Rgba { a: 0.16, ..p.signal })))
+                                .when(marked, |d| {
+                                    let color = if picked { p.signal } else { p.ink_3 };
+                                    d.child(div().absolute().left_0().top_0().h_full().w(px(2.)).bg(color))
+                                })
+                                .when(interactive && dl.kind != DiffLineKind::Header, |d| {
+                                    d.cursor_pointer()
+                                        .when(!picked, |d| d.hover(|s| s.bg(p.hover)))
+                                        .on_mouse_down(
+                                            MouseButton::Left,
+                                            cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
+                                                window.prevent_default();
+                                                this.pick_drawer_line(hash, row, ev.modifiers.shift, window, cx);
+                                            }),
+                                        )
+                                        .on_mouse_move(cx.listener(move |this, ev: &MouseMoveEvent, window, cx| {
+                                            if ev.pressed_button == Some(MouseButton::Left)
+                                                && this.review.drawer_pick.is_some_and(|p| p.0 == hash)
+                                            {
+                                                this.pick_drawer_line(hash, row, true, window, cx);
+                                            }
+                                        }))
+                                })
                                 .child(dl.text.clone())
                         })),
                 )
             }))
             .into_any_element()
+    }
+
+    /// What a file is called in its header and in comments.
+    pub(super) fn drawer_path(&self, fi: usize) -> Option<String> {
+        let file = self.active_session().diffs.get(fi)?;
+        Some(self.file_diff_meta_for_active(fi).map_or_else(|| file.path.clone(), |m| m.display_label.clone()))
     }
 
     /// Path, counts and the Stage / Discard buttons of one file. A click acts on the file that was
@@ -326,9 +381,7 @@ impl MuApp {
         let target =
             self.diff_rows.files.get(fi).and_then(|rows| self.file_action_target(fi, rows.hash));
         let meta = self.file_diff_meta_for_active(fi);
-        let display_label = meta
-            .map(|m| m.display_label.clone())
-            .unwrap_or_else(|| file.path.clone());
+        let display_label = self.drawer_path(fi).unwrap_or_default();
         let is_confirming_discard = target
             .as_ref()
             .is_some_and(|t| self.is_discard_armed(t));

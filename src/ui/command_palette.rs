@@ -653,7 +653,7 @@ pub fn build_catalog(ctx: &PaletteCatalogContext<'_>) -> Vec<PaletteCommand> {
         (
             "cmd:toggle-live",
             "Toggle Live Browser & Desktop View",
-            Some("Ctrl+L"),
+            Some("Ctrl+Shift+L"),
             CommandIcon::Browser,
             false,
             &["live", "browser", "preview", "desktop", "web"],

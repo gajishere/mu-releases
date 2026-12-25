@@ -11,12 +11,15 @@ String dump(List<MdBlock> l) => l.map((b) => switch (b) {
       MdList() => 'l${b.ordered}${b.start}[${b.items.map((i) => '${i.spans}${dump(i.children)}').join(';')}]',
       MdQuote() => 'q(${dump(b.blocks)})',
       MdRule() => 'r',
+      MdTable() => 't${b.rows.map((r) => r.map(plain).join('|')).join('/')}${b.right}',
+      MdImage() => 'i${b.src}|${b.alt}',
     }).join('\n');
 
 void main() {
   test('a streamed reply ends up the same as parsing it whole, at every step', () {
     const src = '# Title\n\nHello **bold** and\nmore\n- one\n- two\n  - deep\n\n- three\n1. first\n2) second\n\n   tail of two\n\n'
-        '> quote\n> - inner\n\n***\n\n```rust\nfn a() {}\n\n- not a list\n```\nafter [link](https://a.b)\n---\n~~~\nx\n~~~\n\n\n1. one\n\n2. two\nlazy\n# End\n* * *\n* a\nlast';
+        '> quote\n> - inner\n\n***\n\n```rust\nfn a() {}\n\n- not a list\n```\nafter [link](https://a.b)\n---\n~~~\nx\n~~~\n\n\n1. one\n\n2. two\nlazy\n# End\n* * *\n* a\nlast\n\n'
+        'text\n| a | b |\n|---|--:|\n| 1 | 2 |\n| x \\| y |\nafter\n\n![pic](a b.png)\n\n- item\n\n    ```sh\n    ls\n      -l\n    ```\n- next\n\nend';
     for (final step in [1, 2, 3, 7, 40]) {
       final s = MarkdownStream();
       for (var n = step; n < src.length + step; n += step) {
@@ -25,6 +28,17 @@ void main() {
         expect(dump(s.blocks), dump(parseMarkdown(part)), reason: 'step $step, after ${part.length} characters');
       }
     }
+  });
+
+  test('tables, pictures and code inside a list', () {
+    expect(dump(parseMarkdown('| a | b |\n|---|--:|\n| 1 | 2 | 3 |\n| x \\| y |')), 'ta|b/1|2/x | y|{1}');
+    expect(dump(parseMarkdown('a | b\nnot a table')), startsWith('p'));
+    expect(dump(parseMarkdown('see\n![cat](C:/x/my cat.png)')), endsWith('iC:/x/my cat.png|cat'));
+    expect(dump(parseMarkdown('![a](x.png "A title")')), 'ix.png|a');
+    final list = parseMarkdown('1. run\n\n    ```sh\n    ls\n      -l\n    ```\n2. done').single as MdList;
+    expect(list.items.length, 2);
+    final code = list.items.first.children.single as MdCode;
+    expect((code.lang, code.code, code.closed), ('sh', 'ls\n  -l', true));
   });
 
   test('while a reply grows the finished blocks are kept; a different or Windows text is parsed whole', () {

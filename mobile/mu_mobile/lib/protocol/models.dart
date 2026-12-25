@@ -62,6 +62,16 @@ class Caps extends MuModel {
   bool get heldQueue => has('held_queue');
   bool get runActions => has('run_actions');
 
+  /// `new_session{chat:true}` and `chat_to_project`.
+  bool get chat => has('chat');
+
+  /// `set_mode`: Build, Plan and Research.
+  bool get modes => has('modes');
+  bool get tasks => has('tasks');
+  bool get toolDetails => has('tool_details');
+  bool get media => has('media');
+  bool get check => has('check');
+
   @override
   List<Object?> get props => [proto, (names.toList()..sort())];
 }
@@ -82,9 +92,19 @@ class SessionSummary extends MuModel {
     this.pinned = false,
     this.archived = false,
     this.needsInput = false,
+    this.chat = false,
+    this.mode = '',
+    this.parentId = '',
   });
 
   final String id, title, project, branch, updatedAt;
+
+  /// `build|plan|research|chat` ('' on an older desktop).
+  final String mode;
+
+  /// The session this one was started from ('' for none).
+  final String parentId;
+  final bool chat;
 
   /// `idle|running|needs_approval|done` (derived from `running` on a legacy desktop).
   final String status;
@@ -104,12 +124,15 @@ class SessionSummary extends MuModel {
       pinned: asBool(m['pinned']),
       archived: asBool(m['archived']),
       needsInput: asBool(m['needs_input']),
+      chat: asBool(m['chat']),
+      mode: asStr(m['mode']),
+      parentId: asStr(m['parent_id']),
     );
   }
 
   @override
   List<Object?> get props =>
-      [id, title, project, branch, running, updatedAt, status, pinned, archived, needsInput];
+      [id, title, project, branch, running, updatedAt, status, pinned, archived, needsInput, chat, mode, parentId];
 }
 
 // ---------------------------------------------------------------------------
@@ -117,14 +140,24 @@ class SessionSummary extends MuModel {
 // ---------------------------------------------------------------------------
 
 class ToolCall extends MuModel {
-  const ToolCall({this.verb = '', this.target = ''});
-  final String verb, target;
+  const ToolCall({this.verb = '', this.target = '', this.id = '', this.added = 0, this.removed = 0, this.details = false});
+  final String verb, target, id;
+  final int added, removed;
 
-  factory ToolCall.parse(Map<String, dynamic> m) =>
-      ToolCall(verb: asStr(m['verb']), target: asStr(m['target']));
+  /// Its lines can be read with `tool_details`.
+  final bool details;
+
+  factory ToolCall.parse(Map<String, dynamic> m) => ToolCall(
+        verb: asStr(m['verb']),
+        target: asStr(m['target']),
+        id: asStr(m['id']),
+        added: asInt(m['added']),
+        removed: asInt(m['removed']),
+        details: asBool(m['details']),
+      );
 
   @override
-  List<Object?> get props => [verb, target];
+  List<Object?> get props => [verb, target, id, added, removed, details];
 }
 
 /// A transcript row: [PromptEntry], [TurnEntry] or [NoteEntry].
@@ -143,6 +176,7 @@ sealed class MuEntry extends MuModel {
           text: asStr(m['text']),
           time: asStr(m['time']),
           badge: asStr(m['badge']),
+          media: strList(m['media']),
         );
       case 'turn':
         return TurnEntry(
@@ -164,7 +198,7 @@ sealed class MuEntry extends MuModel {
           tokensPerSec: m['tokens_per_sec'] == null ? null : asDouble(m['tokens_per_sec']),
         );
       case 'note':
-        return NoteEntry(text: asStr(m['text']), isError: asBool(m['is_error']));
+        return NoteEntry(text: asStr(m['text']), isError: asBool(m['is_error']), media: strList(m['media']));
       default:
         return null;
     }
@@ -207,14 +241,17 @@ sealed class MuEntry extends MuModel {
 }
 
 class PromptEntry extends MuEntry {
-  const PromptEntry({this.id = '', this.text = '', this.time = '', this.badge = ''});
+  const PromptEntry({this.id = '', this.text = '', this.time = '', this.badge = '', this.media = const <String>[]});
   @override
   final String id;
   final String text, time, badge;
+
+  /// Pictures shown with it, as paths on the desktop.
+  final List<String> media;
   @override
   String get kind => 'prompt';
   @override
-  List<Object?> get props => [id, text, time, badge];
+  List<Object?> get props => [id, text, time, badge, media];
 }
 
 class TurnEntry extends MuEntry {
@@ -255,15 +292,16 @@ class TurnEntry extends MuEntry {
 }
 
 class NoteEntry extends MuEntry {
-  const NoteEntry({this.text = '', this.isError = false});
+  const NoteEntry({this.text = '', this.isError = false, this.media = const <String>[]});
   final String text;
+  final List<String> media;
   final bool isError;
   @override
   String get id => '';
   @override
   String get kind => 'note';
   @override
-  List<Object?> get props => [text, isError];
+  List<Object?> get props => [text, isError, media];
 }
 
 // ---------------------------------------------------------------------------
@@ -498,13 +536,23 @@ class Approval extends MuModel {
 }
 
 class QuestionItem extends MuModel {
-  const QuestionItem({this.question = '', this.options = const <String>[], this.multiSelect = false});
-  final String question;
-  final List<String> options;
+  const QuestionItem({
+    this.question = '',
+    this.options = const <String>[],
+    this.multiSelect = false,
+    this.header = '',
+    this.descriptions = const <String>[],
+    this.recommended,
+  });
+  final String question, header;
+
+  /// [descriptions] goes with them one by one, or is empty.
+  final List<String> options, descriptions;
   final bool multiSelect;
+  final int? recommended;
 
   @override
-  List<Object?> get props => [question, options, multiSelect];
+  List<Object?> get props => [question, options, multiSelect, header, descriptions, recommended];
 }
 
 class Question extends MuModel {
@@ -524,6 +572,9 @@ class Question extends MuModel {
           question: asStr(i['question']),
           options: strList(i['options']),
           multiSelect: asBool(i['multi_select']),
+          header: asStr(i['header']),
+          descriptions: [for (final d in asList(i['descriptions'])) asStr(d)],
+          recommended: i['recommended'] == null ? null : asInt(i['recommended']),
         ),
     ];
     if (items.isEmpty) return null;
@@ -574,18 +625,67 @@ class HeldMessage extends MuModel {
 
 /// What the desktop would accept as a `run_action` right now.
 class RunActions extends MuModel {
-  const RunActions({this.review = false, this.retry = false, this.executePlan = false});
+  const RunActions({this.review = false, this.retry = false, this.executePlan = false, this.check = false});
   static const RunActions none = RunActions();
-  final bool review, retry, executePlan;
+  final bool review, retry, executePlan, check;
 
   factory RunActions.parse(Object? v) {
     final m = asMap(v);
     return RunActions(
-        review: asBool(m['review']), retry: asBool(m['retry']), executePlan: asBool(m['execute_plan']));
+        review: asBool(m['review']),
+        retry: asBool(m['retry']),
+        executePlan: asBool(m['execute_plan']),
+        check: asBool(m['check']));
   }
 
   @override
-  List<Object?> get props => [review, retry, executePlan];
+  List<Object?> get props => [review, retry, executePlan, check];
+}
+
+/// Work the lead suggests doing in a session of its own.
+class SideTask extends MuModel {
+  const SideTask({required this.id, this.title = '', this.why = ''});
+  final String id, title, why;
+
+  factory SideTask.parse(Map<String, dynamic> m) =>
+      SideTask(id: asStr(m['id']), title: asStr(m['title']), why: asStr(m['why']));
+
+  @override
+  List<Object?> get props => [id, title, why];
+}
+
+/// The project's own tests, run by the desktop to prove the work.
+class CheckInfo extends MuModel {
+  const CheckInfo({this.state = '', this.command = '', this.headline = '', this.stale = false});
+
+  /// `running|passed|failed|broken`
+  final String state;
+  final String command, headline;
+
+  /// The files changed after it ran.
+  final bool stale;
+
+  static CheckInfo? parse(Object? v) {
+    if (v is! Map) return null;
+    final m = asMap(v);
+    return CheckInfo(
+        state: asStr(m['state']), command: asStr(m['command']), headline: asStr(m['headline']), stale: asBool(m['stale']));
+  }
+
+  @override
+  List<Object?> get props => [state, command, headline, stale];
+}
+
+/// A limit that runs out before it resets if the work goes on like this.
+class PaceWarning extends MuModel {
+  const PaceWarning({this.name = '', this.limit = '', this.reset = '', this.runsOut = ''});
+  final String name, limit, reset, runsOut;
+
+  factory PaceWarning.parse(Map<String, dynamic> m) => PaceWarning(
+      name: asStr(m['name']), limit: asStr(m['limit']), reset: asStr(m['reset']), runsOut: asStr(m['runs_out']));
+
+  @override
+  List<Object?> get props => [name, limit, reset, runsOut];
 }
 
 class StageNode extends MuModel {
@@ -647,9 +747,10 @@ class ProviderQuota extends MuModel {
 }
 
 class Quotas extends MuModel {
-  const Quotas({this.claude, this.codex, this.gemini, this.grok});
+  const Quotas({this.claude, this.codex, this.gemini, this.grok, this.pace = const <PaceWarning>[]});
   static const Quotas none = Quotas();
   final ProviderQuota? claude, codex, gemini, grok;
+  final List<PaceWarning> pace;
 
   bool get isEmpty => claude == null && codex == null && gemini == null && grok == null;
 
@@ -660,11 +761,12 @@ class Quotas extends MuModel {
       codex: ProviderQuota.parse(m['codex']),
       gemini: ProviderQuota.parse(m['gemini']),
       grok: ProviderQuota.parse(m['grok']),
+      pace: [for (final p in mapsOf(m['pace'])) PaceWarning.parse(p)],
     );
   }
 
   @override
-  List<Object?> get props => [claude, codex, gemini, grok];
+  List<Object?> get props => [claude, codex, gemini, grok, pace];
 }
 
 class ContextInfo extends MuModel {
@@ -962,9 +1064,18 @@ class ActiveSession extends MuModel {
     this.truncatedOlder = false,
     this.held = const <HeldMessage>[],
     this.actions = RunActions.none,
+    this.mode = '',
+    this.suggestion = '',
+    this.sideTasks = const <SideTask>[],
+    this.check,
   });
 
-  final String id, title, project, workingDir, branch;
+  final String id, title, project, workingDir, branch, mode;
+
+  /// What the user would likely answer next ('' for none).
+  final String suggestion;
+  final List<SideTask> sideTasks;
+  final CheckInfo? check;
   final List<MuEntry> entries;
   final List<ChecklistItem> checklist;
   final List<Worker> workers;
@@ -1005,6 +1116,10 @@ class ActiveSession extends MuModel {
       truncatedOlder: asBool(m['truncated_older']),
       held: keep(previous?.held, [for (final h in mapsOf(m['held'])) HeldMessage.parse(h)]),
       actions: keep(previous?.actions, RunActions.parse(m['actions'])),
+      mode: asStr(m['mode']),
+      suggestion: asStr(m['suggestion']),
+      sideTasks: keep(previous?.sideTasks, [for (final t in mapsOf(m['side_tasks'])) SideTask.parse(t)]),
+      check: keep(previous?.check, CheckInfo.parse(m['check'])),
     );
   }
 
@@ -1012,6 +1127,7 @@ class ActiveSession extends MuModel {
   List<Object?> get props => [
         id, title, project, workingDir, branch, entries, checklist, workers, approval, question,
         nodes, queued, context, lead, activity, diff, delegated, truncatedOlder, held, actions,
+        mode, suggestion, sideTasks, check,
       ];
 }
 

@@ -40,7 +40,7 @@ class SettingsScreen extends StatelessWidget {
                   const SectionLabel('Background'),
                   const SizedBox(height: MuSpace.x2),
                   if (notif.supported)
-                    _Card(
+                    _Card(top: MuSpace.x2,
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
@@ -115,7 +115,7 @@ class SettingsScreen extends StatelessWidget {
                     const SizedBox(height: MuSpace.x5),
                     const SectionLabel('Notify me about'),
                     const SizedBox(height: MuSpace.x2),
-                    _Card(
+                    _Card(top: MuSpace.x2,
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
@@ -343,14 +343,17 @@ class _ApprovalsCard extends StatelessWidget {
 }
 
 class _Card extends StatelessWidget {
-  const _Card({required this.child, this.border});
+  const _Card({required this.child, this.border, this.top = MuSpace.x4});
   final Widget child;
   final Color? border;
+
+  /// Smaller above a [SwitchRow], which brings its own.
+  final double top;
 
   @override
   Widget build(BuildContext context) => Container(
         width: double.infinity,
-        padding: const EdgeInsets.all(MuSpace.x4),
+        padding: EdgeInsets.fromLTRB(MuSpace.x4, top, MuSpace.x4, MuSpace.x4),
         decoration: muSurface(MuLevel.raised, border: border),
         child: child,
       );

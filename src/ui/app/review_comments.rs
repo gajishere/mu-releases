@@ -200,6 +200,31 @@ impl MuApp {
         }
     }
 
+    /// The same for a line of the diff drawer, found by its file's content hash.
+    pub(crate) fn pick_drawer_line(&mut self, hash: u64, row: usize, extend: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(fi) = self.diff_rows.file_with(hash) else { return };
+        let Some(path) = self.drawer_path(fi) else { return };
+        let before = self.review.drawer_pick.filter(|p| p.0 == hash && self.review_draft().is_some());
+        let anchor = before.filter(|_| extend).map_or(row, |p| p.1);
+        let pick = Some((hash, anchor, row));
+        if before == pick {
+            return;
+        }
+        let Some(file) = self.active_session().diffs.get(fi) else { return };
+        let last = anchor.max(row).min(file.lines.len().saturating_sub(1));
+        let lines: Vec<HunkLine> = git::number_diff_lines(&file.lines[..=last]).skip(anchor.min(row)).flatten().collect();
+        let Some(target) = comment_on(&path, lines.iter(), "") else { return };
+        // What was written about lines that are no longer picked belongs to those lines.
+        if before.is_none() {
+            self.add_review_comment(window, cx);
+        }
+        self.review.pick = None;
+        self.review.draft = Some((self.active_session().id.clone(), target));
+        self.review.drawer_pick = pick;
+        self.review_note_input.update(cx, |s, cx| s.focus(window, cx));
+        cx.notify();
+    }
+
     /// "C": comments on the next edit without a comment, in the change that J and K are at.
     pub(crate) fn pick_active_hunk(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (rows, Some(mode)) = self.review.shown_rows() else { return };
@@ -231,7 +256,7 @@ impl MuApp {
     }
 
     /// The lines being commented on in this session.
-    fn review_draft(&self) -> Option<&LineComment> {
+    pub(super) fn review_draft(&self) -> Option<&LineComment> {
         self.review.draft.as_ref().filter(|(sid, _)| *sid == self.active_session().id).map(|(_, c)| c)
     }
 
@@ -242,7 +267,7 @@ impl MuApp {
         }
         let input = self.review_note_input.read(cx);
         if !input.value().trim().is_empty() && input.focus_handle(cx).is_focused(window) {
-            window.focus(&self.review.focus_handle, cx);
+            self.leave_review_note(window, cx);
             self.status_notice = Some("Press Esc again to throw this comment away".into());
         } else {
             self.end_review_draft(window, cx);
@@ -251,11 +276,16 @@ impl MuApp {
         true
     }
 
+    fn leave_review_note(&self, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(if self.review.is_open() { &self.review.focus_handle } else { &self.focus_handle }, cx);
+    }
+
     fn end_review_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.review.pick = None;
+        self.review.drawer_pick = None;
         self.review.draft = None;
         self.review_note_input.update(cx, |s, cx| s.set_value("", window, cx));
-        window.focus(&self.review.focus_handle, cx);
+        self.leave_review_note(window, cx);
         cx.notify();
     }
 
@@ -292,6 +322,11 @@ impl MuApp {
             self.status_notice = Some("Your comments are under the message you were writing".into());
         }
         cx.notify();
+    }
+
+    /// Whether this session has comments to send, or one being written.
+    pub(super) fn has_review_comments(&self) -> bool {
+        self.review_draft().is_some() || self.review.comments.get(&self.active_session().id).is_some_and(|c| !c.is_empty())
     }
 
     pub(super) fn render_review_scope_switch(&self, p: &OledPalette, selected_ink: Rgba, cx: &mut Context<Self>) -> Div {
@@ -345,8 +380,8 @@ impl MuApp {
         group
     }
 
-    /// Under the diff: the comments so far, and the one being written.
-    pub(super) fn render_review_comment_bar(&self, p: &OledPalette, cx: &mut Context<Self>) -> Div {
+    /// Under the diff: the comments so far, and the one being written. Stacked in the `narrow` drawer.
+    pub(super) fn render_review_comment_bar(&self, p: &OledPalette, narrow: bool, cx: &mut Context<Self>) -> Div {
         let p = *p;
         let rad = self.rad();
         let interactive = !self.has_dismissible_overlay_open();
@@ -396,7 +431,7 @@ impl MuApp {
                     .items_center()
                     .gap_2()
                     .py(px(3.))
-                    .child(div().flex_shrink_0().max_w(px(260.)).truncate().text_size(px(11.)).text_color(p.ink_3).child(place(c)))
+                    .child(div().flex_shrink_0().max_w(px(if narrow { 130. } else { 260. })).truncate().text_size(px(11.)).text_color(p.ink_3).child(place(c)))
                     .child(div().flex_1().min_w_0().truncate().text_size(px(12.)).text_color(p.ink_1).child(c.note.clone()))
                     .child(
                         crate::ui::a11y::a11y_button(
@@ -423,6 +458,25 @@ impl MuApp {
             send(comments.len() + usize::from(writing)).on_click(cx.listener(|this, _, window, cx| this.send_review_comments(window, cx)))
         });
         let last_row = match picked {
+            Some(c) if narrow => div()
+                .flex()
+                .flex_col()
+                .gap_1p5()
+                .child(div().truncate().text_size(px(11.)).text_color(p.ink_2).child(place(c)))
+                .child(Input::new(&self.review_note_input))
+                .child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .justify_end()
+                        .gap_1p5()
+                        .child(
+                            button("review-add-comment", "Add comment".into(), false)
+                                .on_click(cx.listener(|this, _, window, cx| this.add_review_comment(window, cx))),
+                        )
+                        .children(send),
+                ),
+            None if narrow => div().flex().justify_end().children(send),
             Some(c) => div()
                 .flex()
                 .items_center()

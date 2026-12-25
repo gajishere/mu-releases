@@ -4,6 +4,7 @@ import '../core_scope.dart';
 import '../errors.dart';
 import '../material.dart';
 import '../widgets/approval_card.dart';
+import '../widgets/chat_extras.dart';
 import '../widgets/next_step.dart';
 import '../widgets/queue_strip.dart';
 import '../widgets/checklist_card.dart';
@@ -38,7 +39,7 @@ class _ChatLayout extends MultiChildLayoutDelegate {
   bool shouldRelayout(_ChatLayout old) => old.groupFraction != groupFraction;
 }
 
-/// Chat tab: header, transcript, then a bottom group (live status, steps, approval / question) and the
+/// Chat tab: transcript, then a bottom group (next step, steps, queue, approval / question) and the
 /// composer. Every part listens to exactly the store listenables it needs, so typing or a streaming token
 /// rebuilds only its own part.
 ///
@@ -63,12 +64,14 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   void _measure() {
-    if (mounted) MuSnackAnchor.bottomGroupHeight = _heightOf(_group) + _heightOf(_composer);
+    if (!mounted) return;
+    MuSnackAnchor.owner = this;
+    MuSnackAnchor.bottomGroupHeight = _heightOf(_group) + _heightOf(_composer);
   }
 
   @override
   void dispose() {
-    MuSnackAnchor.bottomGroupHeight = 0;
+    if (identical(MuSnackAnchor.owner, this)) MuSnackAnchor.bottomGroupHeight = 0;
     super.dispose();
   }
 
@@ -103,6 +106,8 @@ class _ChatScreenState extends State<ChatScreen> {
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           if (!keyboard && !waiting) const NextStep(),
+                          if (!keyboard && !waiting) const SideTasks(),
+                          if (!keyboard && !waiting) const CheckStrip(),
                           if (!keyboard && !waiting) const ChecklistCard(),
                           if (!waiting) const QueueStrip(),
                           const ApprovalCard(),

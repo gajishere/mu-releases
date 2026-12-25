@@ -17,7 +17,13 @@
     "diffs",
     "held_queue",
     "run_actions",
-    "missed"
+    "missed",
+    "chat",
+    "modes",
+    "tasks",
+    "tool_details",
+    "media",
+    "check"
   ],
   "host": "Studio-PC",
   "peer_id": "7f1c2d3e4a5b6c7d",

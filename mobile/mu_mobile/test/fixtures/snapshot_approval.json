@@ -1,6 +1,7 @@
 {
   "active_session": {
     "actions": {
+      "check": false,
       "execute_plan": false,
       "retry": false,
       "review": false
@@ -20,7 +21,7 @@
       "total_ms": 2100,
       "tracks": [
         {
-          "model": "Claude Opus 5.5",
+          "model": "Claude Opus 5.6",
           "model_ms": 2000,
           "name": "Orchestrator",
           "outcome": "running",
@@ -54,6 +55,7 @@
       ]
     },
     "branch": "main",
+    "check": null,
     "checklist": [],
     "context": {
       "cap": 1000000,
@@ -83,7 +85,7 @@
         "effort": "Med",
         "id": "t-1",
         "kind": "turn",
-        "model": "Claude Opus 5.5",
+        "model": "Claude Opus 5.6",
         "provider": "claude",
         "role": "Orchestrator",
         "streaming": true,
@@ -103,17 +105,18 @@
       "wait": "approval",
       "workers_ms": 0
     },
+    "mode": "build",
     "nodes": [
       {
         "effort": "High",
-        "model": "Claude Opus 5.5",
+        "model": "Claude Opus 5.6",
         "role": "Lead",
         "sandbox": "main",
         "trigger": "entry"
       },
       {
         "effort": "Med",
-        "model": "Claude Sonnet 5.5",
+        "model": "Claude Sonnet 5.6",
         "role": "Worker",
         "sandbox": "worktree",
         "trigger": "on delegate"
@@ -137,6 +140,8 @@
     "pending_question": null,
     "project": "demo",
     "queued": 0,
+    "side_tasks": [],
+    "suggestion": null,
     "title": "Clean the build folder",
     "truncated_older": false,
     "working_dir": "C:/repo/demo"
@@ -170,7 +175,13 @@
     "diffs",
     "held_queue",
     "run_actions",
-    "missed"
+    "missed",
+    "chat",
+    "modes",
+    "tasks",
+    "tool_details",
+    "media",
+    "check"
   ],
   "desktop_session_id": "sess-approval",
   "needs_you": [],
@@ -188,7 +199,9 @@
     {
       "archived": false,
       "branch": "main",
+      "chat": false,
       "id": "sess-pinned",
+      "mode": "build",
       "needs_input": false,
       "pinned": true,
       "project": "demo",
@@ -200,7 +213,9 @@
     {
       "archived": false,
       "branch": "main",
+      "chat": false,
       "id": "sess-approval",
+      "mode": "build",
       "needs_input": false,
       "pinned": false,
       "project": "demo",
@@ -212,7 +227,9 @@
     {
       "archived": true,
       "branch": "main",
+      "chat": false,
       "id": "sess-archived",
+      "mode": "build",
       "needs_input": false,
       "pinned": false,
       "project": "demo",
