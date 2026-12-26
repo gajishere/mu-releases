@@ -2,6 +2,11 @@
 
 All notable changes to mu are listed here. Versions follow [semantic versioning](https://semver.org).
 
+## 0.5.9 (2026-12-26)
+
+### Fixes
+- **Pages with 3D no longer keep the processor busy** while an agent looks at them. mu's hidden browser now uses the graphics card.
+
 ## 0.5.8 (2026-12-26)
 
 ### New

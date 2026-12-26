@@ -225,7 +225,6 @@ class CdpBrowser {
 		if (!this.headed) {
 			args.push(
 				"--headless=new",
-				"--disable-gpu",
 				"--mute-audio",
 				"--disable-extensions",
 				"--disable-sync",
