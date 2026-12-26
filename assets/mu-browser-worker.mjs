@@ -16,6 +16,9 @@ import * as readline from "node:readline";
 const FRAME_DIR = process.env.MU_LIVE_VIEW_DIR || path.join(os.tmpdir(), "mu-live-view");
 fs.mkdirSync(FRAME_DIR, { recursive: true });
 
+/** The hidden browser closes after this long without a command; the next command brings its page back. */
+const IDLE_MS = Number(process.env.MU_BROWSER_IDLE_MS) || 10 * 60 * 1000;
+
 /**
  * The only addresses `open` navigates to. The text is normalised like Mu's policy hook does
  * (`trim()` also strips NBSP / BOM / U+2028..., C0 controls are removed, a scheme-less address gets
@@ -88,12 +91,13 @@ function sleep(ms) {
 }
 
 /** Removes leftover `mu-browser-prof-*` temp profiles older than a day (crashed/killed runs). */
-function sweepStaleProfiles() {
+function sweepStaleProfiles(keep) {
 	try {
 		const tmp = os.tmpdir();
 		for (const name of fs.readdirSync(tmp)) {
 			if (!name.startsWith("mu-browser-prof-")) continue;
 			const full = path.join(tmp, name);
+			if (full === keep) continue;
 			try {
 				if (Date.now() - fs.statSync(full).mtimeMs > 24 * 3600 * 1000) {
 					fs.rmSync(full, { recursive: true, force: true });
@@ -175,6 +179,48 @@ class CdpBrowser {
 		this.profileDir = null;
 		this.viewport = { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false };
 		this.offline = false;
+		/** The page to bring back after an idle close: { url, page, cookies }. */
+		this.asleep = null;
+		this.woke = false;
+	}
+
+	/** Closes an idle hidden browser. Its profile stays, with what only lived in memory kept here. */
+	async sleep() {
+		// A visible window may be in use by hand, and an offline page could not be loaded again.
+		if (this.headed || this.offline || !this.proc || this.ws?.readyState !== WebSocket.OPEN) return;
+		const hist = await this.send("Page.getNavigationHistory");
+		const url = hist.entries[hist.currentIndex]?.url || "about:blank";
+		const { cookies } = await this.send("Network.getAllCookies");
+		const page = await this.evalJs(
+			"({ origin: location.origin, scroll: [scrollX, scrollY], storage: { ...sessionStorage } })",
+		).catch(() => null);
+		const proc = this.proc;
+		const gone = new Promise((r) => proc.once("exit", r));
+		// A normal exit, so the profile is written out in full. It may drop the connection before it answers.
+		this.send("Browser.close").catch(() => {});
+		await Promise.race([gone, sleep(5000)]);
+		await this.close(true);
+		// Cookies with an end date are in the profile already.
+		this.asleep = { url, page, cookies: cookies.filter((c) => c.session) };
+	}
+
+	/** Loads the page an idle close left behind. */
+	async wake({ url, page, cookies }) {
+		if (url === "about:blank") return;
+		for (const { expires, size, session, ...cookie } of cookies) {
+			await this.send("Network.setCookies", { cookies: [cookie] }).catch(() => {});
+		}
+		let script = null;
+		if (page) {
+			script = await this.send("Page.addScriptToEvaluateOnNewDocument", {
+				source: `if (location.origin === ${JSON.stringify(page.origin)}) Object.assign(sessionStorage, ${JSON.stringify(page.storage)});`,
+			});
+		}
+		await this.send("Page.navigate", { url });
+		await sleep(1100);
+		if (script) await this.send("Page.removeScriptToEvaluateOnNewDocument", script);
+		if (page) await this.evalJs(`scrollTo(${page.scroll.map(Number).join()})`).catch(() => {});
+		this.woke = true;
 	}
 
 	pushConsoleError(msg) {
@@ -199,7 +245,12 @@ class CdpBrowser {
 			}
 			return;
 		}
+		const left = this.asleep;
 		await this.launch(headed);
+		if (left) {
+			this.consoleErrors = [];
+			await this.wake(left);
+		}
 	}
 
 	async launch(headed) {
@@ -209,9 +260,12 @@ class CdpBrowser {
 		}
 		this.headed = Boolean(headed);
 		this.port = 0;
-		sweepStaleProfiles();
-		this.profileDir = path.join(os.tmpdir(), `mu-browser-prof-${process.pid}-${Date.now().toString(36)}`);
+		if (!this.asleep) this.profileDir = path.join(os.tmpdir(), `mu-browser-prof-${process.pid}-${Date.now().toString(36)}`);
+		this.asleep = null;
+		sweepStaleProfiles(this.profileDir);
 		fs.mkdirSync(this.profileDir, { recursive: true });
+		// A reused profile still names the port of its last run.
+		fs.rmSync(path.join(this.profileDir, "DevToolsActivePort"), { force: true });
 
 		const args = [
 			"--remote-debugging-port=0",
@@ -235,12 +289,14 @@ class CdpBrowser {
 		}
 		args.push("about:blank");
 
-		this.proc = spawn(bin, args, {
+		const proc = spawn(bin, args, {
 			stdio: "ignore",
 			windowsHide: true,
 		});
+		this.proc = proc;
 
-		this.proc.on("exit", () => {
+		proc.on("exit", () => {
+			if (this.proc !== proc) return;
 			this.ws = null;
 			this.proc = null;
 		});
@@ -792,7 +848,8 @@ class CdpBrowser {
 		await this.send("Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button: "left", clickCount: 1 });
 	}
 
-	async close() {
+	async close(keepProfile = false) {
+		this.asleep = null;
 		try {
 			if (this.ws) this.ws.close();
 		} catch {}
@@ -811,7 +868,7 @@ class CdpBrowser {
 			}
 		} catch {}
 		this.proc = null;
-		if (this.profileDir) {
+		if (this.profileDir && !keepProfile) {
 			try {
 				fs.rmSync(this.profileDir, { recursive: true, force: true });
 			} catch {}
@@ -824,6 +881,7 @@ const browser = new CdpBrowser();
 const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
 
 let commandQueue = Promise.resolve();
+let idleTimer;
 
 rl.on("line", (line) => {
 	const trimmed = line.trim();
@@ -835,9 +893,14 @@ rl.on("line", (line) => {
 		return;
 	}
 	const id = req.id;
+	clearTimeout(idleTimer);
 	commandQueue = commandQueue.then(async () => {
 		try {
 			const res = await browser.handle(req);
+			if (browser.woke) {
+				browser.woke = false;
+				res.action = `${res.action} (the page was reloaded after an idle break: logins are kept, unsaved input is not)`;
+			}
 			if (!res.consoleErrors) res.consoleErrors = [...browser.consoleErrors];
 			process.stdout.write(JSON.stringify({ id, ...res }) + "\n");
 		} catch (err) {
@@ -845,6 +908,10 @@ rl.on("line", (line) => {
 				JSON.stringify({ id, ok: false, error: err instanceof Error ? err.message : String(err) }) + "\n",
 			);
 		}
+		clearTimeout(idleTimer);
+		idleTimer = setTimeout(() => {
+			commandQueue = commandQueue.then(() => browser.sleep()).catch(() => {});
+		}, IDLE_MS);
 	});
 });
 

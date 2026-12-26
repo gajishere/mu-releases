@@ -2,6 +2,11 @@
 
 All notable changes to mu are listed here. Versions follow [semantic versioning](https://semver.org).
 
+## 0.5.10 (2026-12-26)
+
+### Better
+- **The hidden browser gives its memory back.** After 10 minutes without use it closes, and it reopens on the same page, still logged in, when an agent needs it. Before, it stayed open until you quit mu.
+
 ## 0.5.9 (2026-12-26)
 
 ### Fixes
