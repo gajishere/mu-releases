@@ -424,7 +424,7 @@ const SETTINGS_INDEX: &[SettingEntry] = &[
     se("set-keep-running", SettingsTab::Safety, "Keep running when closed", "Closing the window hides mu and lets your sessions finish. Open it again or quit it from the icon beside the clock.", "background tray close quit exit minimize hide keep running"),
     se("set-protected", SettingsTab::Safety, "Protected file globs", "", "protected files env pem git secrets"),
     // Tabs that used to show everything while searching: one entry per section
-    se("mu-design", SettingsTab::McpSkills, "Mu Design", "Designs, builds and polishes web pages in several passes. More workers make it faster and use more of your plan.", "mu design addon add-on skill web page website landing visual worker taste node chrome"),
+    se("mu-design", SettingsTab::McpSkills, "Mu Design", "Designs, builds and polishes web pages in several passes. More workers use more of your plan.", "mu design addon add-on skill web page website landing visual worker taste node chrome"),
     se("mcp-servers", SettingsTab::McpSkills, "MCP Servers (forwarded via mcp-servers.json)", "", "mcp servers model context protocol tools command args stdio add"),
     se("mcp-skills", SettingsTab::McpSkills, "Universal /slash Skills", "", "skills slash commands prompts discovered custom rescan add"),
     se("automations", SettingsTab::Automations, "Scheduled Background Automations", "Run recurring agent checks in the background with Windows toast alerts when done.", "automations schedule scheduled recurring cron interval jobs timer run now"),

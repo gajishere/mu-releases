@@ -10,7 +10,7 @@ All notable changes to mu are listed here. Versions follow [semantic versioning]
 - **Share themes** as `.mutheme` files, and give each project its own.
 - **mu keeps text readable.** It checks the contrast and corrects what is hard to read. A broken theme never keeps mu from starting.
 
-- **Mu Design**, an optional add-on, off at first (Settings → MCP & Skills). It designs, builds and polishes web pages in several passes, shows three looks to choose from, and remembers your taste in a file on this PC. More workers make it faster and use more of your plan.
+- **Mu Design**, an optional add-on, off at first (Settings → MCP & Skills). It designs, builds and polishes web pages in several passes, shows three looks to choose from, and remembers your taste in a file on this PC. More workers use more of your plan.
 
 ### Better
 - **Handed-out work is never lost.** When a lead hands out tasks and the setup has no worker, mu tells you and the lead.
