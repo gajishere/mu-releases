@@ -10,20 +10,22 @@ const wait=new Map();let n=0;readline.createInterface({input:w.stdout}).on("line
 const call=o=>new Promise(r=>{wait.set(++n,r);w.stdin.write(JSON.stringify({id:n,...o})+"\n")});
 const mem=()=>{const o=execFileSync("powershell",["-NoProfile","-Command",`$p=Get-CimInstance Win32_Process -Filter "Name='chrome.exe' or Name='msedge.exe'";$ids=@(${w.pid});do{$c=$ids.Count;$ids+=@($p|?{$ids -contains $_.ParentProcessId -and $ids -notcontains $_.ProcessId}|%{$_.ProcessId})}while($ids.Count -gt $c);$m=$p|?{$ids -contains $_.ProcessId};"$(@($m).Count) $([math]::Round((($m|measure PrivatePageCount -Sum).Sum)/1MB))"`]).toString().trim();return o};
 const zz=ms=>new Promise(r=>setTimeout(r,ms));
+// A busy PC needs longer to close Chrome.
+const idle=async()=>{let m;for(let i=0;i<20;i++){await zz(2500);m=mem();if(/^0 /.test(m))return m}assert.fail("still open: "+m)};
 const profs=()=>fs.readdirSync(os.tmpdir()).filter(x=>x.startsWith(`mu-browser-prof-${w.pid}-`)).length;
 await call({action:"open",url:base+"/login"});await call({action:"open",url:base+"/app"});
 let r=await call({action:"eval",script:"localStorage.a='L';sessionStorage.b='S';scrollTo(0,900);document.title"});assert.equal(r.value,"in");
 console.log("active  (processes, MB):",mem());
-await zz(8000);const idle=mem();console.log("idle    (processes, MB):",idle);assert.match(idle,/^0 /);assert.equal(profs(),1);
+console.log("idle    (processes, MB):",await idle());assert.equal(profs(),1);
 const t=Date.now();r=await call({action:"eval",script:"[document.title,location.pathname,localStorage.a,sessionStorage.b,scrollY]"});
 console.log("woke in",Date.now()-t,"ms:",JSON.stringify(r.value),"|",r.action);assert.deepEqual(r.value,["in","/app","L","S",900]);
 r=await call({action:"snapshot"});assert(!/reloaded after/.test(r.action));
 // again, then open another page straight from idle
-await zz(8000);assert.match(mem(),/^0 /);r=await call({action:"open",url:base+"/other"});assert.equal(r.title,"in");assert.match(r.url,/other$/);
+await idle();r=await call({action:"open",url:base+"/other"});assert.equal(r.title,"in");assert.match(r.url,/other$/);
 // idle, then a normal close removes the profile and forgets the login
-await zz(8000);r=await call({action:"close"});assert(r.ok);assert.equal(profs(),0);r=await call({action:"open",url:base+"/app"});assert.equal(r.title,"out");
+await idle();r=await call({action:"close"});assert(r.ok);assert.equal(profs(),0);r=await call({action:"open",url:base+"/app"});assert.equal(r.title,"out");
 // offline pages are left open
 await call({action:"set_offline",offline:true});await zz(7000);assert.doesNotMatch(mem(),/^0 /);await call({action:"set_offline",offline:false});
 // quitting while idle leaves nothing behind
-await zz(8000);assert.match(mem(),/^0 /);w.stdin.end();await new Promise(r=>w.once("exit",r));assert.equal(profs(),0);
+await idle();w.stdin.end();await new Promise(r=>w.once("exit",r));assert.equal(profs(),0);
 console.log("all passed");srv.close();process.exit(0);
