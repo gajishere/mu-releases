@@ -312,8 +312,8 @@ impl MuApp {
             .rounded(crate::ui::palette::corner(5.))
             .cursor_pointer()
             .hover(|s| s.bg(p.hover))
-            .active(|s| s.opacity(0.76))
-            .child(div().text_size(px(11.)).text_color(p.ink_3).child(label))
+            .active(|s| crate::ui::theme::press(s, 0.76))
+            .child(div().text_size(crate::ui::theme::ts(11.)).text_color(p.ink_3).child(label))
     }
 
     /// "Copy" for the user's own prompt bubble (without the `[Attached: …]` suffix).
@@ -475,7 +475,7 @@ impl MuApp {
 
     /// A tool card's target text; a clickable link when it names an existing file.
     pub(super) fn render_tool_target(&self, target: &str, p: &OledPalette, cx: &mut Context<Self>) -> AnyElement {
-        let plain = || div().text_size(px(11.5)).text_color(p.ink_1).child(target.to_string());
+        let plain = || div().text_size(crate::ui::theme::ts(11.5)).text_color(p.ink_1).child(target.to_string());
         let sess = self.active_session();
         if !sess.has_folder() {
             return plain().into_any_element();
@@ -489,7 +489,7 @@ impl MuApp {
         let line = r.line;
         div()
             .id(ElementId::Name(SharedString::from(format!("tool-link-{target}"))))
-            .text_size(px(11.5))
+            .text_size(crate::ui::theme::ts(11.5))
             .text_color(p.signal_soft_fg)
             .cursor_pointer()
             .hover(|s| s.opacity(0.8))

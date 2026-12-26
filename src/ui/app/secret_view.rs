@@ -37,6 +37,7 @@ impl MuApp {
                     header: "Secret".into(),
                     options: Vec::new(),
                     descriptions: Vec::new(),
+                    pictures: Vec::new(),
                     recommended: None,
                     multi_select: false,
                     selected: Vec::new(),
@@ -204,6 +205,7 @@ impl MuApp {
     }
 
     pub(super) fn render_secret_card(&self, name: &str, question: &str, cx: &mut Context<Self>) -> AnyElement {
+        let _area = crate::ui::theme::enter(crate::ui::theme::tokens::Area::Questions);
         let p = self.palette();
         let own = name.is_empty();
         let keep = self.secret_keep;
@@ -219,6 +221,8 @@ impl MuApp {
             .bg(p.bg_1)
             .border_1()
             .border_color(p.signal)
+            .relative()
+            .map(|d| crate::ui::theme::skin(d, crate::ui::theme::tokens::Area::Questions))
             .flex()
             .flex_col()
             .gap_2p5()
@@ -234,9 +238,9 @@ impl MuApp {
                             .items_center()
                             .gap_2()
                             .child(div().w(px(7.)).h(px(7.)).rounded_full().bg(p.signal))
-                            .child(div().text_size(px(10.5)).font_medium().text_color(p.signal_soft_fg).child("SECRET"))
+                            .child(div().text_size(crate::ui::theme::ts(10.5)).font_medium().text_color(p.signal_soft_fg).child("SECRET"))
                             .when(!own, |d| {
-                                d.child(div().px(px(6.)).py(px(1.)).rounded(crate::ui::palette::corner(4.)).bg(p.bg_2).text_size(px(10.5)).font_medium().text_color(p.ink_2).child(name.to_string()))
+                                d.child(div().px(px(6.)).py(px(1.)).rounded(crate::ui::palette::corner(4.)).bg(p.bg_2).text_size(crate::ui::theme::ts(10.5)).font_medium().text_color(p.ink_2).child(name.to_string()))
                             }),
                     )
                     .child(self.rail_chip("secret-cancel".into(), "Cancel", cx, |this, window, cx| {
@@ -258,11 +262,12 @@ impl MuApp {
                             .px(px(12.))
                             .py(px(5.5))
                             .rounded(crate::ui::palette::corner(6.))
-                            .bg(if ready { p.signal } else { p.bg_3 })
+                            .bg(if ready { p.ui.accent } else { p.ui.disabled.unwrap_or(p.bg_3).into() })
+                    .map(crate::ui::theme::button)
                             .cursor_pointer()
                             .hover(|s| s.opacity(0.9))
                             .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| this.submit_secret_box(window, cx)))
-                            .child(div().text_size(px(11.5)).font_medium().text_color(if ready { p.signal_fg } else { p.ink_2 }).child("Save")),
+                            .child(div().text_size(crate::ui::theme::ts(11.5)).font_medium().text_color(if ready { p.ui.accent_fg } else { p.ink_2 }).child("Save")),
                     ),
             )
             .when(secrets::CAN_KEEP, |d| {

@@ -5,6 +5,7 @@ import '../core_scope.dart';
 import '../errors.dart';
 import '../material.dart';
 import '../theme.dart';
+import 'chat_extras.dart';
 import 'common.dart';
 import 'pressable.dart';
 
@@ -170,7 +171,13 @@ class _QuestionCardBodyState extends State<QuestionCardBody> {
           if (q.header.isNotEmpty) Text(q.header, style: MuText.caption),
           Text(q.question, style: MuText.headline),
           const SizedBox(height: MuSpace.x2),
-          for (final (i, o) in q.options.indexed)
+          for (final (i, o) in q.options.indexed) ...[
+            if (i < q.pictures.length && q.pictures[i].isNotEmpty)
+              Padding(
+                key: ValueKey(q.pictures[i]),
+                padding: const EdgeInsets.only(top: MuSpace.x1, bottom: MuSpace.x2),
+                child: MuPicture(q.pictures[i], alt: o),
+              ),
             _Option(
               label: o,
               detail: i < q.descriptions.length ? q.descriptions[i] : '',
@@ -179,6 +186,7 @@ class _QuestionCardBodyState extends State<QuestionCardBody> {
               selected: _picked[_idx].contains(o),
               onTap: _busy || !connected ? null : () => _toggle(q, o),
             ),
+          ],
           Padding(
             padding: const EdgeInsets.only(top: MuSpace.x1),
             child: TextField(

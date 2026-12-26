@@ -41,6 +41,7 @@ fn question(id: &str, option: &str) -> PendingQuestion {
             question: "Which?".into(),
             header: String::new(),
             descriptions: Vec::new(),
+            pictures: Vec::new(),
             recommended: None,
             options: vec![option.into()],
             multi_select: false,

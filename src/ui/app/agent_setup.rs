@@ -29,7 +29,7 @@ impl MuApp {
     /// Updates cached viewport/column geometry and prunes settled inner tracks for the
     /// Agent Setup panel. Returns `true` if any inner Fluid transition still needs frames.
     pub(super) fn sync_agent_setup_frame(&mut self, window: &Window) -> bool {
-        let vw: f32 = window.viewport_size().width.into();
+        let vw: f32 = self.workspace_w(window);
         let vh: f32 = window.viewport_size().height.into();
         let (col_w, col_left_x) = if let Some(slides) = self.layout.last_pane_slides {
             let center_left_x = slides.rail.clip_w;
@@ -43,7 +43,7 @@ impl MuApp {
             let col_left_x = center_left_x + ((available_w - col_w) * 0.5).max(0.0);
             (col_w, col_left_x)
         } else {
-            let col_w = vw.min(crate::ui::layout::MAIN_COLUMN_MAX_WIDTH_PX);
+            let col_w = vw.min(crate::ui::theme::column_width());
             let col_left_x = ((vw - col_w) * 0.5).max(0.0);
             (col_w, col_left_x)
         };
@@ -366,6 +366,7 @@ impl MuApp {
     }
 
     pub(super) fn render_agent_setup_panel(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let _area = crate::ui::theme::enter(crate::ui::theme::tokens::Area::Menus);
         let motion = self.motion();
         let is_fluid = motion.is_fluid_family();
         let vis = self.node_popover_overlay.last_visuals();
@@ -559,7 +560,7 @@ impl MuApp {
             .when(overflow_interactive && can_move_left, |d| {
                 d.cursor_pointer()
                     .hover(move |s| s.bg(hover_bg))
-                    .active(|s| s.opacity(0.84))
+                    .active(|s| crate::ui::theme::press(s, 0.84))
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(|this, _, window, cx| {
@@ -611,7 +612,7 @@ impl MuApp {
             .when(overflow_interactive && can_move_right, |d| {
                 d.cursor_pointer()
                     .hover(move |s| s.bg(hover_bg))
-                    .active(|s| s.opacity(0.84))
+                    .active(|s| crate::ui::theme::press(s, 0.84))
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(|this, _, window, cx| {
@@ -662,7 +663,7 @@ impl MuApp {
             .when(overflow_interactive && can_delete, |d| {
                 d.cursor_pointer()
                     .hover(|s| s.bg(p.diff_del_bg))
-                    .active(|s| s.opacity(0.84))
+                    .active(|s| crate::ui::theme::press(s, 0.84))
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(|this, _, window, cx| {
@@ -723,6 +724,7 @@ impl MuApp {
                     .border_color(p.line_strong)
                     .opacity(overflow_p)
                     .shadow(menu_shadow)
+                    .map(|d| crate::ui::theme::skin(d, crate::ui::theme::tokens::Area::Menus))
                     .flex()
                     .flex_col()
                     .gap_0p5()
@@ -956,7 +958,7 @@ impl MuApp {
                         .when(interactive, |d| {
                             d.cursor_pointer()
                                 .when(!overflow_open, |s| s.hover(|h| h.bg(p.hover)))
-                                .active(|s| s.opacity(0.8))
+                                .active(|s| crate::ui::theme::press(s, 0.8))
                                 .on_mouse_down(
                                     MouseButton::Left,
                                     cx.listener(|this, _, window, cx| {
@@ -1020,7 +1022,7 @@ impl MuApp {
                         .when(interactive, |d| {
                             d.cursor_pointer()
                                 .hover(|s| s.bg(p.hover))
-                                .active(|s| s.opacity(0.8))
+                                .active(|s| crate::ui::theme::press(s, 0.8))
                                 .on_mouse_down(
                                     MouseButton::Left,
                                     cx.listener(|this, _, window, cx| {
@@ -1116,7 +1118,7 @@ impl MuApp {
                         .when(dd_interactive, |d| {
                             d.cursor_pointer()
                                 .when(!is_highlighted, |s| s.hover(move |h| h.bg(hover_bg)))
-                                .active(|s| s.opacity(0.84))
+                                .active(|s| crate::ui::theme::press(s, 0.84))
                                 .on_hover(cx.listener(move |this, over: &bool, _, cx| {
                                     if *over && this.agent_setup.highlighted_role_idx != flat_idx {
                                         this.agent_setup.highlighted_role_idx = flat_idx;
@@ -1671,7 +1673,7 @@ impl MuApp {
                     .when(dd_interactive, |d| {
                         d.cursor_pointer()
                             .when(!is_highlighted, |s| s.hover(move |h| h.bg(hover_bg)))
-                            .active(|s| s.opacity(0.84))
+                            .active(|s| crate::ui::theme::press(s, 0.84))
                             .on_hover(cx.listener(move |this, over: &bool, _, cx| {
                                 if *over && this.agent_setup.highlighted_model_idx != idx {
                                     this.agent_setup.highlighted_model_idx = idx;
@@ -2183,7 +2185,7 @@ impl MuApp {
         .when(interactive, |d| {
             d.cursor_pointer()
                 .when(!node.ultracode, |s| s.hover(|h| h.bg(p.hover)))
-                .active(|s| s.opacity(0.84))
+                .active(|s| crate::ui::theme::press(s, 0.84))
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(|this, _, _, cx| {
@@ -2382,7 +2384,7 @@ impl MuApp {
                         .when(interactive && can_dec, |d| {
                             d.cursor_pointer()
                                 .hover(|s| s.bg(p.hover))
-                                .active(|s| s.opacity(0.75))
+                                .active(|s| crate::ui::theme::press(s, 0.75))
                                 .on_mouse_down(
                                     MouseButton::Left,
                                     cx.listener(move |this, _, _, cx| {
@@ -2453,7 +2455,7 @@ impl MuApp {
                         .when(interactive && can_inc, |d| {
                             d.cursor_pointer()
                                 .hover(|s| s.bg(p.hover))
-                                .active(|s| s.opacity(0.75))
+                                .active(|s| crate::ui::theme::press(s, 0.75))
                                 .on_mouse_down(
                                     MouseButton::Left,
                                     cx.listener(move |this, _, _, cx| {

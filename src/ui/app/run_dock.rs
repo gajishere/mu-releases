@@ -74,6 +74,7 @@ impl MuApp {
     }
 
     pub(super) fn render_run_dock(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let _area = crate::ui::theme::enter(crate::ui::theme::tokens::Area::Checklists);
         let has_steps = !self.active_session().checklist.is_empty();
         let has_activity = self.has_activity();
         if !has_steps && !has_activity {
@@ -119,7 +120,7 @@ impl MuApp {
         };
         let tab_label = |text: &'static str, open: bool| {
             div()
-                .text_size(px(11.5))
+                .text_size(crate::ui::theme::ts(11.5))
                 .font_medium()
                 .text_color(if open { p.ink_1 } else { p.ink_2 })
                 .child(text)
@@ -133,7 +134,7 @@ impl MuApp {
                     .child(tab_label("Steps", open))
                     .child(
                         div()
-                            .text_size(px(11.))
+                            .text_size(crate::ui::theme::ts(11.))
                             .text_color(if failed { p.diff_del_fg } else { p.ink_3 })
                             .child(format!("{done_n}/{}", items.len())),
                     ),
@@ -168,7 +169,7 @@ impl MuApp {
                     .child(tab_label("Activity", open))
                     .child(
                         div()
-                            .text_size(px(11.))
+                            .text_size(crate::ui::theme::ts(11.))
                             .text_color(p.ink_3)
                             .child(live_clock),
                     ),
@@ -182,7 +183,7 @@ impl MuApp {
                 .flex_1()
                 .min_w_0()
                 .truncate()
-                .text_size(px(11.5))
+                .text_size(crate::ui::theme::ts(11.5))
                 .text_color(p.ink_2)
                 .child(title)
         });
@@ -280,6 +281,8 @@ impl MuApp {
         Some(
             surface_card(&p, false, crate::ui::palette::corner(10.))
                 .id("run-dock")
+                .relative()
+                .map(|d| crate::ui::theme::skin(d, crate::ui::theme::tokens::Area::Checklists))
                 .child(header)
                 .when_some(body, |d, body| {
                     d.child(div().border_t_1().border_color(p.line).child(body))
@@ -289,6 +292,7 @@ impl MuApp {
     }
 
     fn render_steps_body(&self, cx: &mut Context<Self>) -> AnyElement {
+        let _area = crate::ui::theme::enter(crate::ui::theme::tokens::Area::Checklists);
         let p = self.palette();
         let items = &self.active_session().checklist;
         let hidden_done = collapsed_done_count(items, self.run_dock.show_done);
@@ -300,6 +304,7 @@ impl MuApp {
             .flex()
             .flex_col()
             .gap_1p5()
+            .when_some(crate::ui::theme::number(crate::ui::theme::tokens::Area::Checklists, crate::ui::theme::tokens::Role::Gap), |d, v| d.gap(px(v)))
             .max_h(px(STEP_ROW_H * VISIBLE_STEPS as f32 + 16.))
             .overflow_y_scroll();
 
@@ -360,22 +365,26 @@ impl MuApp {
 
     /// Circled check / 2x2 pulsing dots / hollow circle / circled cross.
     fn step_indicator(&self, _ci: usize, status: ChecklistStatus) -> AnyElement {
+        use crate::ui::theme::{self, tokens::{Area, Role}};
         let p = self.palette();
+        let mark = theme::choice(Area::Checklists, Role::Mark);
+        let (square, bare) = (mark.as_deref() == Some("square"), mark.as_deref() == Some("check"));
+        let done = if theme::style(Area::Checklists, |s| s.values.contains_key(&Role::Success)).unwrap_or(false) { p.diff_add_fg } else { p.ink_3 };
         let ring = || {
             div()
                 .w(px(15.))
                 .h(px(15.))
                 .flex_shrink_0()
-                .rounded_full()
-                .border_1()
+                .map(|d| if square { d.rounded(px(3.)) } else { d.rounded_full() })
+                .when(!bare || status == ChecklistStatus::Pending, |d| d.border_1())
                 .flex()
                 .items_center()
                 .justify_center()
         };
         match status {
             ChecklistStatus::Done => ring()
-                .border_color(p.ink_3)
-                .child(svg().path("icons/check.svg").size(px(9.)).text_color(p.ink_3))
+                .border_color(done)
+                .child(svg().path("icons/check.svg").size(px(if bare { 12. } else { 9. })).text_color(done))
                 .into_any_element(),
             ChecklistStatus::Pending => ring().border_color(p.ink_3).into_any_element(),
             ChecklistStatus::Failed => ring()

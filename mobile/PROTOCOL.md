@@ -214,6 +214,8 @@ covers a run that was interrupted (mu closed or crashed) as well as one the user
   ready-to-show times. Left out when there are none. A change of the times alone is pushed at most once a minute.
 - Tool lines in turn entries add `id`, `added`, `removed`, `details: bool` (there is stored input or output to
   fetch with `tool_details`).
+- `pending_question.items[].pictures`: a picture path per option (parallel to `options`, `""` for one without; left
+  out when none has one). Fetch each with `media{src: path}` while the question is open.
 - Note and prompt entries add `media: [path]`: the pictures shown with them (left out when none). Fetch each with
   `media{src: path}`. `text` is unchanged (a prompt shows file names only). Turn bodies already carry
   `![alt](src)` in their markdown.
@@ -242,7 +244,8 @@ covers a run that was interrupted (mu closed or crashed) as well as one the user
   - Grok: nothing (`details: false`). Some notices: one line of their own.
   `added` / `removed` count the lines starting with `+` / `-`, so they are 0 unless the text is a diff.
 - `media{session_id, src}` -> `{ok, mime, base64, width, height}`: `src` must be exactly the destination of a
-  picture in a turn body (without `<>` or title; percent-encoding is accepted) or a path from an entry's `media`.
+  picture in a turn body (without `<>` or title; percent-encoding is accepted), a path from an entry's `media` or
+  one from the open question's `pictures`.
   Anything else, a network path, a protected or unreadable file, or a video -> `media_not_found`; a web address
   -> `not_local` (the desktop never fetches one; the phone may open it itself). At most 1600 px on the long side,
   JPEG (PNG when it has transparency); animations give their first frame.

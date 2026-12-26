@@ -32,6 +32,8 @@ It is open source, written in Rust on GPUI: one native exe, no Electron, no brow
 - **Chat when you don't need a project.** One model with web search and a calculator that can't touch your files. When it needs them, it carries on as a coding session and asks which folder to use.
 - **Code maps.** Ask how something works and the answer opens with numbered steps that open the code at the right line. Plans and workflows get a map too.
 - **Pictures and videos in the chat.** Agents show you screenshots, renders and clips, and can make pictures with your GPT, Gemini or Grok plan.
+- **Make it yours.** The Theme Studio changes every part of mu, from the background and the message bubbles to a single button: eight ready-made themes, five colors, or your own picture. Share a theme as a file, or give a project its own.
+- **Web pages with taste.** Switch on the add-on Mu Design, and agents design a page in several passes, show you three looks to choose from and remember what you like.
 - **Your sessions on your phone.** An optional Android app to follow runs, reply and approve commands over an end-to-end encrypted link.
 - **See the run, not just the reply.** A live Steps checklist and an Activity timeline sit at the end of the chat and scroll with it, so nothing covers the conversation.
 - **Questions with one-tap answers.** Agents ask with options and a recommended choice. When they end on a question, mu suggests a reply: **Tab** fills it, **Enter** sends.
@@ -41,6 +43,10 @@ It is open source, written in Rust on GPUI: one native exe, no Electron, no brow
 - **You stay in charge.** With Claude, Pi and Antigravity (`agy`), shell commands and writes to protected files ask first. Codex, Gemini CLI and Grok follow their own limits instead: [who asks for what](docs/guide.md#who-asks-for-what). Bypass mode, which turns the asking off, is off until you choose it.
 - **Light on tokens.** Lean Claude mode sends Claude only what coding needs, and Claude is ready before your first message. Turn it off to use your own Claude skills and MCP servers everywhere.
 - **Picks up where you left off.** Running work continues after a restart, a dropped connection or a used-up usage limit, and mu offers to continue it after a crash. Your window, session and unsent drafts come back too.
+
+<p align="center">
+  <img src="docs/images/themes.jpg" alt="mu in its eight ready-made themes: Glacier, After Hours, Sakura, Terminal, Matcha, Blueprint, Workshop and Solar" width="900">
+</p>
 
 <p align="center">
   <img src="docs/images/setup.png" alt="mu's setup: a pixel cat on a line of five steps, asking which AI plans you have" width="900">

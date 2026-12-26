@@ -63,7 +63,7 @@ impl MuApp {
             .px(px(7.))
             .py(px(2.))
             .rounded(crate::ui::palette::corner(4.))
-            .bg(if on { p.signal } else { p.bg_1 })
+            .bg(if on { p.ui.accent } else { p.bg_1.into() })
             .border_1()
             .border_color(if on { p.signal } else { p.line })
             .when(!ready, |d| d.opacity(0.45))
@@ -78,7 +78,7 @@ impl MuApp {
                     cx.notify();
                 }
             }))
-            .child(div().text_size(px(10.5)).text_color(if on { p.signal_fg } else { p.ink_2 }).child("Pick element"))
+            .child(div().text_size(crate::ui::theme::ts(10.5)).text_color(if on { p.ui.accent_fg } else { p.ink_2 }).child("Pick element"))
     }
 
     /// Over the frame: takes the click while picking, and outlines what was picked.

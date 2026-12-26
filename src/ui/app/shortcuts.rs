@@ -27,7 +27,7 @@ gpui_kit::actions!(
 #[action(namespace = mu, no_json)]
 pub struct JumpToSession(pub usize);
 
-pub const SHORTCUTS: [(&str, &str); 27] = [
+pub const SHORTCUTS: [(&str, &str); 32] = [
     ("Command Palette", "Ctrl K"),
     ("New session", "Ctrl N"),
     ("New chat", "Ctrl Shift N"),
@@ -55,6 +55,11 @@ pub const SHORTCUTS: [(&str, &str); 27] = [
     ("Paste image only", "Ctrl Shift V"),
     ("Open Settings", "Ctrl ,"),
     ("Close overlays", "Esc"),
+    ("Theme Studio: undo, redo", "Ctrl Z, Ctrl Y"),
+    ("Theme Studio: compare with before", "Hold F4"),
+    ("Theme Studio: apply", "Ctrl Enter"),
+    ("Theme Studio: save as a new theme", "Ctrl Shift S"),
+    ("Theme Studio: reset what is selected", "Ctrl Shift Backspace"),
 ];
 
 pub fn bindings() -> Vec<gpui_kit::KeyBinding> {
@@ -231,6 +236,7 @@ impl MuApp {
         &self,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
+        let _area = crate::ui::theme::enter(crate::ui::theme::tokens::Area::Dialogs);
         let vis = self.shortcuts_overlay.last_visuals();
         if !vis.visible {
             return None;
@@ -245,12 +251,12 @@ impl MuApp {
             .justify_between()
             .child(
                 div()
-                    .text_size(px(14.))
+                    .text_size(crate::ui::theme::ts(14.))
                     .font_semibold()
                     .text_color(p.ink_1)
                     .child("Keyboard shortcuts"),
             )
-            .child(div().text_size(px(12.)).text_color(p.ink_3).child("Esc"));
+            .child(div().text_size(crate::ui::theme::ts(12.)).text_color(p.ink_3).child("Esc"));
 
         let list = div()
             .id("shortcuts-list")
@@ -267,7 +273,7 @@ impl MuApp {
                     .py_1()
                     .child(
                         div()
-                            .text_size(px(12.))
+                            .text_size(crate::ui::theme::ts(12.))
                             .text_color(p.ink_2)
                             .child(*label),
                     )
@@ -304,6 +310,7 @@ impl MuApp {
                     .bg(p.bg_1)
                     .border_1()
                     .border_color(p.line_strong)
+                    .map(|d| crate::ui::theme::skin(d, crate::ui::theme::tokens::Area::Dialogs))
                     .flex()
                     .flex_col()
                     .gap_2()

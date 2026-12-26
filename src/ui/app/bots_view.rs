@@ -279,6 +279,7 @@ impl MuApp {
     }
 
     pub(super) fn render_bots_dialog(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let _area = crate::ui::theme::enter(crate::ui::theme::tokens::Area::Dialogs);
         let vis = self.bots.overlay.last_visuals();
         if !vis.visible {
             return None;
@@ -318,6 +319,8 @@ impl MuApp {
                         .bg(p.bg_1)
                         .border_1()
                         .border_color(p.line_strong)
+                        .relative()
+                        .map(|d| crate::ui::theme::skin(d, crate::ui::theme::tokens::Area::Dialogs))
                         .overflow_hidden()
                         .flex()
                         .flex_col()
@@ -387,7 +390,7 @@ impl MuApp {
                 .rounded(crate::ui::palette::corner(6.))
                 .when(active, |d| d.bg(p.hover))
                 .cursor_pointer()
-                .text_size(px(12.))
+                .text_size(crate::ui::theme::ts(12.))
                 .text_color(if active { p.ink_1 } else { p.ink_3 })
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.bots.models = Some(f);
@@ -427,8 +430,8 @@ impl MuApp {
                     this.bots_changed(cx);
                 }))
                 .when(!foreign, |d| d.child(self.render_provider_icon(provider, 12.)))
-                .child(div().text_size(px(12.5)).text_color(p.ink_1).child(name))
-                .child(div().flex_1().min_w_0().truncate().text_size(px(11.5)).text_color(p.ink_3).child(id))
+                .child(div().text_size(crate::ui::theme::ts(12.5)).text_color(p.ink_1).child(name))
+                .child(div().flex_1().min_w_0().truncate().text_size(crate::ui::theme::ts(11.5)).text_color(p.ink_3).child(id))
         });
         div()
             .ml(px(100.))
@@ -457,7 +460,7 @@ impl MuApp {
                 .border_color(if main { p.ink_1 } else { p.line_strong })
                 .bg(if main { p.ink_1 } else { p.bg_1 })
                 .cursor_pointer()
-                .child(div().text_size(px(12.)).font_medium().text_color(if main { p.bg_0 } else { p.ink_1 }).child(label))
+                .child(div().text_size(crate::ui::theme::ts(12.)).font_medium().text_color(if main { p.bg_0 } else { p.ink_1 }).child(label))
         };
         let mut list = div().flex().flex_col().gap_2();
         for b in self.bots.cfg.bots.iter().filter(|_| on) {
@@ -474,8 +477,8 @@ impl MuApp {
                     div()
                         .flex_1()
                         .min_w_0()
-                        .child(div().text_size(px(13.)).font_medium().text_color(p.ink_1).truncate().child(b.name.clone()))
-                        .child(div().text_size(px(12.)).text_color(p.ink_3).truncate().child(if b.instructions.is_empty() {
+                        .child(div().text_size(crate::ui::theme::ts(13.)).font_medium().text_color(p.ink_1).truncate().child(b.name.clone()))
+                        .child(div().text_size(crate::ui::theme::ts(12.)).text_color(p.ink_3).truncate().child(if b.instructions.is_empty() {
                             format!("Thinks with {model}")
                         } else {
                             format!("Thinks with {model} · {}", b.instructions)
@@ -493,7 +496,7 @@ impl MuApp {
                 });
             let mut card = div().flex().flex_col().gap_3().p_3().rounded(crate::ui::palette::corner(8.)).border_1().border_color(p.line).bg(p.bg_1).child(head);
             if open {
-                let label = |t: &'static str| div().w(px(92.)).flex_shrink_0().text_size(px(12.)).text_color(p.ink_2).child(t);
+                let label = |t: &'static str| div().w(px(92.)).flex_shrink_0().text_size(crate::ui::theme::ts(12.)).text_color(p.ink_2).child(t);
                 let line = || div().flex().items_center().gap_2();
                 let list = self.bots.models.map(|filter| self.render_bot_models(b, filter, interactive, p, cx));
                 let coats = sprite::COATS.iter().map(|(coat, name, _)| {
@@ -524,7 +527,7 @@ impl MuApp {
                         .border_color(if active { p.ink_1 } else { p.line })
                         .cursor_pointer()
                         .hover(|s| s.bg(p.hover))
-                        .text_size(px(12.))
+                        .text_size(crate::ui::theme::ts(12.))
                         .text_color(if active { p.ink_1 } else { p.ink_2 })
                 };
                 let efforts = EffortLevel::all().map(|e| {
@@ -591,8 +594,8 @@ impl MuApp {
                             .flex()
                             .flex_col()
                             .gap_0p5()
-                            .child(div().text_size(px(13.)).text_color(p.ink_1).child("Show on the desktop"))
-                            .child(div().text_size(px(12.)).text_color(p.ink_3).child(
+                            .child(div().text_size(crate::ui::theme::ts(13.)).text_color(p.ink_1).child("Show on the desktop"))
+                            .child(div().text_size(crate::ui::theme::ts(12.)).text_color(p.ink_3).child(
                                 "Your bots sit on the desktop and keep watch, even while mu is closed or restarting. Click one and say what should happen when something finishes: restart mu, continue a session, put the PC to sleep. You see the steps before anything starts. They start with Windows.",
                             )),
                     )

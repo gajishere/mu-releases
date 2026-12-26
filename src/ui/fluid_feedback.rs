@@ -172,7 +172,7 @@ impl<T> FluidToastItem<T> {
         self.y_from_px = current;
         self.y_target_px = target_y;
         self.y_track
-            .restart(0.0, 1.0, now, Duration::from_millis(TOAST_REFLOW_FLUID_MS));
+            .restart(0.0, 1.0, now, crate::ui::motion::ms(TOAST_REFLOW_FLUID_MS));
     }
 
     fn is_animating(&self, now: Instant, motion: MotionSpec) -> bool {
@@ -368,7 +368,7 @@ fn toast_enter_duration(motion: MotionSpec) -> Duration {
     if motion.is_reduced() {
         motion.popover_duration()
     } else {
-        Duration::from_millis(TOAST_ENTER_FLUID_MS)
+        crate::ui::motion::ms(TOAST_ENTER_FLUID_MS)
     }
 }
 
@@ -379,7 +379,7 @@ fn toast_exit_duration(motion: MotionSpec) -> Duration {
     if motion.is_reduced() {
         motion.popover_duration()
     } else {
-        Duration::from_millis(TOAST_EXIT_FLUID_MS)
+        crate::ui::motion::ms(TOAST_EXIT_FLUID_MS)
     }
 }
 
@@ -766,7 +766,7 @@ impl FluidPanelLoadState {
             let reveal_dur = if motion.is_reduced() {
                 motion.popover_duration()
             } else {
-                Duration::from_millis(PANEL_CONTENT_REVEAL_FLUID_MS)
+                crate::ui::motion::ms(PANEL_CONTENT_REVEAL_FLUID_MS)
             };
             if reveal_dur.is_zero() {
                 self.reveal_started_at = None;
@@ -885,7 +885,7 @@ impl InspectorCardSettleState {
             self.started_at = None;
         } else if let Some(start) = self.started_at {
             if now.saturating_duration_since(start)
-                >= Duration::from_millis(PANEL_CONTENT_REVEAL_FLUID_MS)
+                >= crate::ui::motion::ms(PANEL_CONTENT_REVEAL_FLUID_MS)
             {
                 self.started_at = None;
             }
@@ -899,7 +899,7 @@ impl InspectorCardSettleState {
         }
         self.started_at.is_some_and(|start| {
             now.saturating_duration_since(start)
-                < Duration::from_millis(PANEL_CONTENT_REVEAL_FLUID_MS)
+                < crate::ui::motion::ms(PANEL_CONTENT_REVEAL_FLUID_MS)
         })
     }
 
@@ -998,7 +998,7 @@ impl InspectorPreviewTintState {
                     1.0,
                     0.0,
                     now,
-                    Duration::from_millis(INSPECTOR_PREVIEW_SYNC_FLUID_MS),
+                    crate::ui::motion::ms(INSPECTOR_PREVIEW_SYNC_FLUID_MS),
                 );
             } else {
                 self.accent_track.snap_to(0.0);
@@ -1060,7 +1060,7 @@ impl FluidToggleTracks {
         }
         if let Some(track) = self.tracks.get_mut(key) {
             if (track.target - target).abs() > 1e-4 {
-                track.set(target, now, Duration::from_millis(SETTINGS_TOGGLE_FLUID_MS));
+                track.set(target, now, crate::ui::motion::ms(SETTINGS_TOGGLE_FLUID_MS));
             }
             track.sample(now).clamp(0.0, 1.0)
         } else {

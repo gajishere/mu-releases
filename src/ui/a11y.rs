@@ -119,9 +119,9 @@ pub fn approval_controls_interactive(modal_overlay_open: bool) -> bool {
 }
 
 /// Pure guard: returns true when Settings controls may be focused or activated.
-/// Blocks activation when Settings is closed or covered by Theme Studio.
-pub fn settings_controls_interactive(settings_open: bool, theme_studio_open: bool) -> bool {
-    settings_open && !theme_studio_open
+/// Blocks activation when Settings is closed.
+pub fn settings_controls_interactive(settings_open: bool) -> bool {
+    settings_open
 }
 
 /// Pure guard: returns true when New Session modal choices may be focused or activated.
@@ -142,6 +142,7 @@ pub fn focus_ring_shadow(ring: Rgba) -> BoxShadow {
 
 /// Applies a keyboard-only visible focus ring (`:focus-visible`) to an interactive element.
 pub fn with_focus_ring<E: InteractiveElement>(el: E, ring: Rgba) -> E {
+    let ring = crate::ui::theme::ring(ring);
     el.focus_visible(move |style| style.shadow(vec![focus_ring_shadow(ring)]))
 }
 
@@ -434,9 +435,8 @@ mod tests {
         assert!(approval_controls_interactive(false));
         assert!(!approval_controls_interactive(true));
 
-        assert!(settings_controls_interactive(true, false));
-        assert!(!settings_controls_interactive(false, false));
-        assert!(!settings_controls_interactive(true, true));
+        assert!(settings_controls_interactive(true));
+        assert!(!settings_controls_interactive(false));
 
         assert!(new_session_controls_interactive(true));
         assert!(!new_session_controls_interactive(false));

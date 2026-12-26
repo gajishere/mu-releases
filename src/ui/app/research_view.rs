@@ -795,6 +795,7 @@ impl MuApp {
     }
 
     fn research_text_view(&self, id: String, text: &str, cx: &mut Context<Self>) -> TextView {
+        let _area = crate::ui::theme::enter(crate::ui::theme::tokens::Area::Chat);
         let p = self.palette();
         let sess = self.active_session();
         let wd = sess.has_folder().then_some(sess.working_dir.as_str());
@@ -815,6 +816,7 @@ impl MuApp {
         right_pad: f32,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let _area = crate::ui::theme::enter(crate::ui::theme::tokens::Area::Chat);
         let p = self.palette();
         let Some(r) = self.active_session().research.clone() else {
             return div().into_any_element();

@@ -54,7 +54,7 @@ pub(super) fn side_slide_duration(motion: MotionSpec) -> Duration {
     if motion.is_reduced() || motion.feel() == AnimationFeel::Instant {
         return Duration::ZERO;
     }
-    Duration::from_millis(FILTER_SLIDE_FLUID_MS)
+    crate::ui::motion::ms(FILTER_SLIDE_FLUID_MS)
 }
 
 /// Per-session active emphasis tracks (`0.0` inactive -> `1.0` active) paced with
@@ -153,9 +153,9 @@ pub(super) fn compute_session_active_tones(
         p.ink_3
     } else if fluid {
         let inactive_title = lerp_rgba(p.ink_2, p.ink_1, h * 0.55);
-        lerp_rgba(inactive_title, p.ink_1, s)
+        lerp_rgba(inactive_title, p.ui.active.unwrap_or(p.ink_1), s)
     } else if is_act {
-        p.ink_1
+        p.ui.active.unwrap_or(p.ink_1)
     } else {
         p.ink_2
     };
@@ -703,7 +703,7 @@ impl MuApp {
             .when_some(highlight_rect, |d, rect| {
                 d.child(render_sliding_highlight(
                     rect,
-                    p.bg_2,
+                    p.ui.selected.unwrap_or(p.bg_2),
                     None,
                     p.signal,
                     f32::from(rad),
@@ -898,7 +898,7 @@ impl MuApp {
                     .w_full()
                     .pl(px(if child { 9. } else { metrics.session_row_pl }))
                     .pr(px(metrics.session_row_pr))
-                    .py(px(metrics.session_row_py * if child { 0.4 } else { 1. }))
+                    .py(px(metrics.session_row_py * crate::ui::theme::row_share() * if child { 0.4 } else { 1. }))
                     .rounded(rad)
                     .bg(row_base_bg)
                     .cursor_pointer()
@@ -918,6 +918,9 @@ impl MuApp {
                 .flex()
                 .flex_col()
                 .gap(px(metrics.session_row_inner_gap))
+                .when(crate::ui::theme::flag(crate::ui::theme::tokens::Area::Sidebar, crate::ui::theme::tokens::Role::Dividers) == Some(true), |d| {
+                    d.child(div().absolute().left(px(8.)).right(px(8.)).bottom_0().h(px(1.)).bg(p.line))
+                })
                 // Fallback 2.5px left indicator pill before the first highlight measurement
                 .when(pre_measure_selected, |d| {
                     d.child(
@@ -1303,7 +1306,7 @@ impl MuApp {
                                                 .cursor_pointer()
                                                 .when(!fluid, |d| {
                                                     d.hover(move |st| st.bg(hover_bg).opacity(1.0))
-                                                        .active(|st| st.opacity(0.72))
+                                                        .active(|st| crate::ui::theme::press(st, 0.72))
                                                 })
                                                 .when(fluid, |d| d.hover(|st| st.opacity(1.0))),
                                             pin_key,

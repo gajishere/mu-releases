@@ -729,7 +729,7 @@ impl MuApp {
     }
 
     fn scroll_review_to_active_hunk(&mut self, window: &Window) {
-        let viewport_w: f32 = window.viewport_size().width.into();
+        let viewport_w: f32 = self.workspace_w(window);
         let mode = self.review.state.effective_view_mode(viewport_w);
         let sess = if self.sessions.is_empty() {
             &self.draft_session
@@ -934,7 +934,7 @@ impl MuApp {
                         .child(
                             div()
                                 .flex_shrink_0()
-                                .text_size(px(11.5))
+                                .text_size(crate::ui::theme::ts(11.5))
                                 .font_semibold()
                                 .text_color(selected_ink)
                                 .child(headline),
@@ -944,7 +944,7 @@ impl MuApp {
                                 div()
                                     .min_w_0()
                                     .truncate()
-                                    .text_size(px(11.5))
+                                    .text_size(crate::ui::theme::ts(11.5))
                                     .text_color(p.ink_2)
                                     .child(detail),
                             )
@@ -969,7 +969,7 @@ impl MuApp {
                         )
                         .child(
                             div()
-                                .text_size(px(11.))
+                                .text_size(crate::ui::theme::ts(11.))
                                 .font_medium()
                                 .text_color(p.ink_1)
                                 .child("Back to conversation"),
@@ -984,14 +984,15 @@ impl MuApp {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let _area = crate::ui::theme::enter(crate::ui::theme::tokens::Area::Review);
         self.sync_review_if_open();
 
         let p = self.palette();
-        let viewport_w: f32 = window.viewport_size().width.into();
+        let viewport_w: f32 = self.workspace_w(window);
         let split_available = ReviewState::split_available(viewport_w);
         let view_mode = self.review.state.effective_view_mode(viewport_w);
         let preferred_mode = self.review.state.preferred_view_mode;
-        let code_font = self.config.appearance.code_font.clone();
+        let code_font = self.appearance().code_font.clone();
         let rad = self.rad();
         let selected_ink = accent_label_ink(&p);
 
@@ -1091,7 +1092,7 @@ impl MuApp {
                             .child(
                                 div()
                                     .whitespace_nowrap()
-                                    .text_size(px(11.5))
+                                    .text_size(crate::ui::theme::ts(11.5))
                                     .font_medium()
                                     .text_color(p.ink_1)
                                     .child("Back"),
@@ -1143,7 +1144,7 @@ impl MuApp {
                             .child(
                                 div()
                                     .whitespace_nowrap()
-                                    .text_size(px(11.5))
+                                    .text_size(crate::ui::theme::ts(11.5))
                                     .text_color(p.ink_2)
                                     .child("Refresh"),
                             ),
@@ -1175,7 +1176,7 @@ impl MuApp {
                             .child(
                                 div()
                                     .whitespace_nowrap()
-                                    .text_size(px(11.5))
+                                    .text_size(crate::ui::theme::ts(11.5))
                                     .text_color(p.ink_2)
                                     .child("Prev"),
                             )
@@ -1187,7 +1188,7 @@ impl MuApp {
                             .whitespace_nowrap()
                             .px(px(4.))
                             .font_family(code_font.to_string())
-                            .text_size(px(11.))
+                            .text_size(crate::ui::theme::ts(11.))
                             .text_color(p.ink_3)
                             .child(format!("{hunk_pos}/{hunk_total}")),
                     )
@@ -1218,7 +1219,7 @@ impl MuApp {
                             .child(
                                 div()
                                     .whitespace_nowrap()
-                                    .text_size(px(11.5))
+                                    .text_size(crate::ui::theme::ts(11.5))
                                     .text_color(p.ink_2)
                                     .child("Next"),
                             )
@@ -1281,14 +1282,14 @@ impl MuApp {
                 )
                 .child(
                     div()
-                        .text_size(px(14.))
+                        .text_size(crate::ui::theme::ts(14.))
                         .font_semibold()
                         .text_color(p.ink_1)
                         .child(title),
                 )
                 .child(
                     div()
-                        .text_size(px(12.))
+                        .text_size(crate::ui::theme::ts(12.))
                         .text_color(p.ink_3)
                         .child(subtitle),
                 )
@@ -1315,7 +1316,7 @@ impl MuApp {
                                     )
                                     .child(
                                         div()
-                                            .text_size(px(11.5))
+                                            .text_size(crate::ui::theme::ts(11.5))
                                             .font_medium()
                                             .text_color(p.ink_1)
                                             .child("Refresh"),
@@ -1338,7 +1339,7 @@ impl MuApp {
                                 )
                                 .child(
                                     div()
-                                        .text_size(px(11.5))
+                                        .text_size(crate::ui::theme::ts(11.5))
                                         .text_color(p.ink_2)
                                         .child("Back to conversation"),
                                 ),
@@ -1420,7 +1421,7 @@ impl MuApp {
                     .tooltip(move |window, cx| Tooltip::new(reason.clone()).build(window, cx))
                     .child(
                         div()
-                            .text_size(px(10.))
+                            .text_size(crate::ui::theme::ts(10.))
                             .text_color(p.ink_3)
                             .child("Stage"),
                     )
@@ -1447,7 +1448,7 @@ impl MuApp {
                     )
                     .child(
                         div()
-                            .text_size(px(10.))
+                            .text_size(crate::ui::theme::ts(10.))
                             .text_color(p.diff_add_fg)
                             .child("Stage"),
                     )
@@ -1465,7 +1466,7 @@ impl MuApp {
                     .opacity(0.45)
                     .child(
                         div()
-                            .text_size(px(10.))
+                            .text_size(crate::ui::theme::ts(10.))
                             .text_color(p.ink_3)
                             .child("Stage"),
                     )
@@ -1486,7 +1487,7 @@ impl MuApp {
                     .tooltip(move |window, cx| Tooltip::new(reason.clone()).build(window, cx))
                     .child(
                         div()
-                            .text_size(px(10.))
+                            .text_size(crate::ui::theme::ts(10.))
                             .text_color(p.ink_3)
                             .child("Discard"),
                     )
@@ -1521,7 +1522,7 @@ impl MuApp {
                     )
                     .child(
                         div()
-                            .text_size(px(10.))
+                            .text_size(crate::ui::theme::ts(10.))
                             .when(is_confirming_discard, |d| d.font_semibold())
                             .text_color(p.diff_del_fg)
                             .child(if is_confirming_discard {
@@ -1544,7 +1545,7 @@ impl MuApp {
                     .opacity(0.45)
                     .child(
                         div()
-                            .text_size(px(10.))
+                            .text_size(crate::ui::theme::ts(10.))
                             .text_color(p.ink_3)
                             .child("Discard"),
                     )
@@ -1585,7 +1586,7 @@ impl MuApp {
                                 div()
                                     .min_w_0()
                                     .truncate()
-                                    .text_size(px(12.))
+                                    .text_size(crate::ui::theme::ts(12.))
                                     .font_semibold()
                                     .text_color(if is_selected { selected_ink } else { p.ink_1 })
                                     .child(file_name),
@@ -1638,7 +1639,7 @@ impl MuApp {
                                     .min_w_0()
                                     .truncate()
                                     .font_family(code_font.to_string())
-                                    .text_size(px(10.5))
+                                    .text_size(crate::ui::theme::ts(10.5))
                                     .text_color(p.ink_3)
                                     .child(if dir.is_empty() {
                                         "./".to_string()
@@ -1653,7 +1654,7 @@ impl MuApp {
                                     .items_center()
                                     .gap_1()
                                     .font_family(code_font.to_string())
-                                    .text_size(px(10.5))
+                                    .text_size(crate::ui::theme::ts(10.5))
                                     .font_medium()
                                     .child(
                                         div()
@@ -1675,7 +1676,7 @@ impl MuApp {
                             .items_center()
                             .justify_between()
                             .gap_1()
-                            .text_size(px(10.))
+                            .text_size(crate::ui::theme::ts(10.))
                             .child(
                                 div()
                                     .flex()
@@ -1738,7 +1739,7 @@ impl MuApp {
                     .gap_2()
                     .child(
                         div()
-                            .text_size(px(11.5))
+                            .text_size(crate::ui::theme::ts(11.5))
                             .font_semibold()
                             .text_color(p.ink_2)
                             .child(format!("Files ({total_files})")),
@@ -1749,7 +1750,7 @@ impl MuApp {
                             .items_center()
                             .gap_1()
                             .font_family(code_font.to_string())
-                            .text_size(px(11.))
+                            .text_size(crate::ui::theme::ts(11.))
                             .font_medium()
                             .child(
                                 div()
@@ -1787,7 +1788,7 @@ impl MuApp {
                         )
                         .child(
                             div()
-                                .text_size(px(11.5))
+                                .text_size(crate::ui::theme::ts(11.5))
                                 .font_semibold()
                                 .text_color(p.ink_1)
                                 .child(format!("All {total_files} files reviewed")),
@@ -1861,7 +1862,7 @@ impl MuApp {
                             .min_w(px(80.))
                             .truncate()
                             .font_family(code_font.to_string())
-                            .text_size(px(12.))
+                            .text_size(crate::ui::theme::ts(12.))
                             .font_semibold()
                             .text_color(p.ink_1)
                             .child(selected_path.clone()),
@@ -1874,7 +1875,7 @@ impl MuApp {
                             .items_center()
                             .gap_1()
                             .font_family(code_font.to_string())
-                            .text_size(px(11.))
+                            .text_size(crate::ui::theme::ts(11.))
                             .font_medium()
                             .child(
                                 div()
@@ -1895,7 +1896,7 @@ impl MuApp {
                                     .flex_shrink_0()
                                     .whitespace_nowrap()
                                     .font_family(code_font.to_string())
-                                    .text_size(px(11.))
+                                    .text_size(crate::ui::theme::ts(11.))
                                     .text_color(p.ink_3)
                                     .child(hunk_indicator),
                             )
@@ -1940,7 +1941,7 @@ impl MuApp {
                             .items_center()
                             .cursor_pointer()
                             .hover(|s| s.bg(p.hover))
-                            .active(|s| s.opacity(0.76))
+                            .active(|s| crate::ui::theme::press(s, 0.76))
                             .when(icon_only_reviewed, |d| {
                                 d.tooltip(move |window, cx| {
                                     Tooltip::new(reviewed_tooltip).build(window, cx)
@@ -1968,7 +1969,7 @@ impl MuApp {
                                 d.child(
                                     div()
                                         .whitespace_nowrap()
-                                        .text_size(px(11.5))
+                                        .text_size(crate::ui::theme::ts(11.5))
                                         .font_medium()
                                         .text_color(if selected_reviewed {
                                             p.diff_add_fg
@@ -2018,14 +2019,14 @@ impl MuApp {
                 .p_6()
                 .child(
                     div()
-                        .text_size(px(13.))
+                        .text_size(crate::ui::theme::ts(13.))
                         .font_semibold()
                         .text_color(p.ink_1)
                         .child(title),
                 )
                 .child(
                     div()
-                        .text_size(px(11.5))
+                        .text_size(crate::ui::theme::ts(11.5))
                         .text_color(p.ink_3)
                         .child(detail),
                 )
@@ -2322,7 +2323,7 @@ impl MuApp {
                     .child(
                         div()
                             .whitespace_nowrap()
-                            .text_size(px(11.))
+                            .text_size(crate::ui::theme::ts(11.))
                             .font_medium()
                             .text_color(if is_active { selected_ink } else { p.ink_2 })
                             .child(label),
@@ -2424,14 +2425,14 @@ fn render_virtual_diff_row(
                         .min_w_0()
                         .truncate()
                         .font_family(code_font.to_string())
-                        .text_size(px(11.))
+                        .text_size(crate::ui::theme::ts(11.))
                         .text_color(if is_active { p.ink_1 } else { p.ink_2 })
                         .child(SharedString::from(Arc::clone(header))),
                 )
                 .child(
                     div()
                         .flex_shrink_0()
-                        .text_size(px(10.5))
+                        .text_size(crate::ui::theme::ts(10.5))
                         .font_medium()
                         .text_color(if is_active { selected_ink } else { p.ink_3 })
                         .child(if is_active {
@@ -2462,7 +2463,7 @@ fn render_virtual_diff_row(
                 .border_r_1()
                 .border_color(if is_active { p.signal } else { p.line_strong })
                 .font_family(code_font.to_string())
-                .text_size(px(12.))
+                .text_size(crate::ui::theme::ts(12.))
                 .line_height(row_h)
                 .flex()
                 .items_center()
@@ -2472,7 +2473,7 @@ fn render_virtual_diff_row(
                         .w(px(36.))
                         .flex_shrink_0()
                         .text_right()
-                        .text_size(px(10.5))
+                        .text_size(crate::ui::theme::ts(10.5))
                         .text_color(p.ink_3)
                         .child(old_str),
                 )
@@ -2481,7 +2482,7 @@ fn render_virtual_diff_row(
                         .w(px(36.))
                         .flex_shrink_0()
                         .text_right()
-                        .text_size(px(10.5))
+                        .text_size(crate::ui::theme::ts(10.5))
                         .text_color(p.ink_3)
                         .child(new_str),
                 )
@@ -2597,13 +2598,13 @@ fn render_virtual_split_column_row(
                     div()
                         .whitespace_nowrap()
                         .font_family(code_font.to_string())
-                        .text_size(px(11.))
+                        .text_size(crate::ui::theme::ts(11.))
                         .text_color(if is_active { p.ink_1 } else { p.ink_2 })
                         .child(SharedString::from(Arc::clone(header)))
                 } else {
                     div()
                         .whitespace_nowrap()
-                        .text_size(px(10.5))
+                        .text_size(crate::ui::theme::ts(10.5))
                         .font_medium()
                         .text_color(if is_active { selected_ink } else { p.ink_3 })
                         .child(if is_active {
@@ -2648,7 +2649,7 @@ fn render_split_column_cell(
         .when(!is_left, |d| d.border_r_1())
         .border_color(if is_active { p.signal } else { p.line_strong })
         .font_family(code_font.to_string())
-        .text_size(px(11.5))
+        .text_size(crate::ui::theme::ts(11.5))
         .line_height(row_h)
         .flex()
         .items_center()
@@ -2691,7 +2692,7 @@ fn render_split_column_cell(
                 .w(px(32.))
                 .flex_shrink_0()
                 .text_right()
-                .text_size(px(10.5))
+                .text_size(crate::ui::theme::ts(10.5))
                 .text_color(p.ink_3)
                 .child(num_str),
         )

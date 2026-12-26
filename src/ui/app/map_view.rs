@@ -222,10 +222,15 @@ impl MuApp {
         p: &OledPalette,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
+        let _area = crate::ui::theme::enter(crate::ui::theme::tokens::Area::Map);
+        let own = self.palette();
+        let p = if crate::ui::theme::active() { &own } else { p };
         let sess = self.active_session();
         let wd = sess.has_folder().then_some(sess.working_dir.as_str());
         let card = || {
             div().w_full().min_w_0().my_1().rounded(crate::ui::palette::corner(10.)).bg(p.bg_1).border_1().border_color(p.line_strong)
+                .relative()
+                .map(|d| crate::ui::theme::skin(d, crate::ui::theme::tokens::Area::Map))
         };
         // The text changes with every word while it is written: nothing to look up yet.
         let doc = if unfinished && parse(code).is_none() { None } else { self.map_view.doc(code, wd) };
@@ -350,7 +355,7 @@ impl MuApp {
         p: &OledPalette,
         cx: &mut Context<Self>,
     ) -> Div {
-        let font = SharedString::from(self.config.appearance.code_font.clone());
+        let font = SharedString::from(self.appearance().code_font.clone());
         let l = &doc.layout;
         let edges = doc.clone();
         let mut line = p.ink_3;
@@ -402,7 +407,7 @@ impl MuApp {
                             .whitespace_nowrap()
                             .overflow_hidden()
                             .font_family(font.clone())
-                            .text_size(px(NAME_SIZE * k))
+                            .text_size(crate::ui::theme::ts(NAME_SIZE * k))
                             .text_color(p.ink_1)
                             .child(short_name(&s.name)),
                     )
@@ -437,7 +442,7 @@ impl MuApp {
             .flex()
             .items_center()
             .justify_center()
-            .text_size(px(11. * k))
+            .text_size(crate::ui::theme::ts(11. * k))
             .text_color(p.ink_2)
             .child(format!("{}", i + 1))
     }
@@ -454,7 +459,7 @@ impl MuApp {
         p: &OledPalette,
         cx: &mut Context<Self>,
     ) -> Div {
-        let font = SharedString::from(self.config.appearance.code_font.clone());
+        let font = SharedString::from(self.appearance().code_font.clone());
         let full = f32::from(self.fs(100.)) / 100.;
         let longest = doc.map.steps.iter().map(|s| s.name.chars().count()).max().unwrap_or(0);
         let name_w = ((longest as f32 * 7.6 + 8.) * full).min(NAME_COL_MAX * full);
@@ -562,6 +567,7 @@ impl MuApp {
     }
 
     pub(super) fn render_map_overlay(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let _area = crate::ui::theme::enter(crate::ui::theme::tokens::Area::Map);
         let vis = self.map_view.overlay.last_visuals();
         let doc = self.map_view.doc.clone().filter(|_| vis.visible)?;
         let p = self.palette();
@@ -707,7 +713,7 @@ impl MuApp {
                 }))
             });
 
-        let with_list = f32::from(window.viewport_size().width) >= LIST_MIN_VIEW_W;
+        let with_list = self.workspace_w(window) >= LIST_MIN_VIEW_W;
         Some(
             div()
                 .id("map-backdrop")
@@ -735,6 +741,7 @@ impl MuApp {
                         .bg(p.bg_1)
                         .border_1()
                         .border_color(p.line_strong)
+                        .map(|d| crate::ui::theme::skin(d, crate::ui::theme::tokens::Area::Dialogs))
                         .overflow_hidden()
                         .flex()
                         .flex_col()

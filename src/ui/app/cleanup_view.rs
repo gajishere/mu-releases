@@ -88,7 +88,7 @@ impl MuApp {
 
     pub(super) fn render_cleanup_row(&self, sr: &SettingRow, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette();
-        let interactive = crate::ui::a11y::settings_controls_interactive(self.settings_open, self.theme_studio.open);
+        let interactive = crate::ui::a11y::settings_controls_interactive(self.settings_open);
         let button = |id: &'static str, variant, label: &'static str| {
             crate::ui::a11y::a11y_button(
                 crate::ui::primitives::action_button(id, &p, variant, label, px(12.), crate::ui::palette::corner(6.)),
@@ -166,8 +166,8 @@ impl MuApp {
                     .flex()
                     .flex_col()
                     .gap_0p5()
-                    .child(div().text_size(px(13.)).text_color(p.ink_1).child(sr.title_el(&p)))
-                    .child(div().text_size(px(12.)).text_color(p.ink_3).child(self.cleanup.text()))
+                    .child(div().text_size(crate::ui::theme::ts(13.)).text_color(p.ink_1).child(sr.title_el(&p)))
+                    .child(div().text_size(crate::ui::theme::ts(12.)).text_color(p.ink_3).child(self.cleanup.text()))
                     .children(sr.hint_el(&p)),
             )
             .when(!buttons.is_empty(), |d| d.child(div().flex().gap_2().children(buttons)))

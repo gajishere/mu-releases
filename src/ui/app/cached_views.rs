@@ -244,16 +244,21 @@ impl Render for TopBarView {
             return div().size_full().into_any_element();
         };
         app.update(cx, |this, cx| {
-            let Some(pane_plan) = this
-                .cached_views
-                .frame_ctx
-                .borrow()
-                .as_ref()
-                .map(|f| f.pane_plan)
-            else {
-                return div().size_full().into_any_element();
-            };
-            this.render_top_bar(window, &pane_plan, cx).into_any_element()
+            this.sample_in();
+            let el = (|| {
+                let Some(pane_plan) = this
+                    .cached_views
+                    .frame_ctx
+                    .borrow()
+                    .as_ref()
+                    .map(|f| f.pane_plan)
+                else {
+                    return div().size_full().into_any_element();
+                };
+                this.render_top_bar(window, &pane_plan, cx).into_any_element()
+            })();
+            this.sample_out();
+            el
         })
     }
 }
@@ -270,80 +275,86 @@ impl Render for TranscriptPaneView {
             return div().size_full().into_any_element();
         };
         app.update(cx, |this, cx| {
-            this.begin_approval_card_redraw();
-            let Some(fctx) = this.cached_views.frame_ctx.borrow().clone() else {
-                return div().size_full().into_any_element();
-            };
-            let Some(plan) = fctx.transcript_plan.as_ref() else {
-                return div().size_full().into_any_element();
-            };
-            let research_stage = fctx.research_stage_w.map(|stage_w| {
-                this.render_research_stage(
-                    stage_w,
-                    fctx.content_left_pad,
-                    fctx.content_right_pad,
-                    cx,
-                )
-            });
-            div()
-                .relative()
-                .size_full()
-                .flex()
-                .flex_col()
-                .when_some(
-                    this.render_find_bar(cx).filter(|_| research_stage.is_none()),
-                    |d, el| d.child(el),
-                )
-                .child(if let Some(stage) = research_stage {
-                    stage
-                } else {
-                    let transcript_container = div()
-                        .relative()
-                        .flex_1()
-                        .min_h_0()
-                        .w_full()
-                        .flex()
-                        .flex_col()
-                        .child(this.render_flight_log(
-                            fctx.inspector_w,
-                            &fctx.pane_plan,
-                            plan,
-                            fctx.locked_column_w,
-                            fctx.locked_column_margin_left,
-                            cx,
-                        ))
-                        .when_some(
-                            this.render_message_rail(
-                                fctx.pane_plan.compact_viewport,
-                                fctx.content_left_pad,
-                                fctx.content_right_pad,
-                                cx,
-                            ),
-                            |d, el| d.child(el),
-                        )
-                        .when_some(
-                            this.render_transcript_jump_controls(
-                                fctx.content_left_pad,
-                                fctx.content_right_pad,
-                                cx,
-                            ),
-                            |d, el| d.child(el),
-                        );
-                    if let Some(start_secs) = fctx.switch_scene_start {
-                        scene_pulse(
-                            pulse_oneshot_fade_slide(
-                                start_secs,
-                                SHELL_SESSION_SWITCH_FLUID_MS as u64,
-                                0.15,
-                                6.0,
-                            ),
-                            transcript_container,
-                        )
+            this.sample_in();
+            let el = (|| {
+                this.begin_approval_card_redraw();
+                let Some(fctx) = this.cached_views.frame_ctx.borrow().clone() else {
+                    return div().size_full().into_any_element();
+                };
+                let Some(plan) = fctx.transcript_plan.as_ref() else {
+                    return div().size_full().into_any_element();
+                };
+                let research_stage = fctx.research_stage_w.map(|stage_w| {
+                    this.render_research_stage(
+                        stage_w,
+                        fctx.content_left_pad,
+                        fctx.content_right_pad,
+                        cx,
+                    )
+                });
+                div()
+                    .relative()
+                    .size_full()
+                    .flex()
+                    .flex_col()
+                    .when_some(
+                        this.render_find_bar(cx).filter(|_| research_stage.is_none()),
+                        |d, el| d.child(el),
+                    )
+                    .child(if let Some(stage) = research_stage {
+                        stage
                     } else {
-                        transcript_container.into_any_element()
-                    }
-                })
-                .into_any_element()
+                        let transcript_container = div()
+                            .relative()
+                            .flex_1()
+                            .min_h_0()
+                            .w_full()
+                            .flex()
+                            .flex_col()
+                            .children(crate::ui::theme::backdrop(crate::ui::theme::document::Place::Chat))
+                            .child(this.render_flight_log(
+                                fctx.inspector_w,
+                                &fctx.pane_plan,
+                                plan,
+                                fctx.locked_column_w,
+                                fctx.locked_column_margin_left,
+                                cx,
+                            ))
+                            .when_some(
+                                this.render_message_rail(
+                                    fctx.pane_plan.compact_viewport,
+                                    fctx.content_left_pad,
+                                    fctx.content_right_pad,
+                                    cx,
+                                ),
+                                |d, el| d.child(el),
+                            )
+                            .when_some(
+                                this.render_transcript_jump_controls(
+                                    fctx.content_left_pad,
+                                    fctx.content_right_pad,
+                                    cx,
+                                ),
+                                |d, el| d.child(el),
+                            );
+                        if let Some(start_secs) = fctx.switch_scene_start {
+                            scene_pulse(
+                                pulse_oneshot_fade_slide(
+                                    start_secs,
+                                    SHELL_SESSION_SWITCH_FLUID_MS as u64,
+                                    0.15,
+                                    6.0,
+                                ),
+                                transcript_container,
+                            )
+                        } else {
+                            transcript_container.into_any_element()
+                        }
+                    })
+                    .into_any_element()
+            })();
+            this.sample_out();
+            el
         })
     }
 }
@@ -393,14 +404,14 @@ impl Render for ComposerInputView {
                 .as_ref()
                 .map_or(44.0, |f| f.composer_target_h);
             let paste_entity = cx.entity().clone();
-            let textarea = Textarea::new(&this.composer_input)
+            let textarea = crate::ui::theme::composer_text(Textarea::new(&this.composer_input)
                 .appearance(false)
                 .bordered(false)
                 .on_paste(move |clipboard, _window, cx| {
                     paste_entity.update(cx, |this, cx| {
                         this.handle_clipboard_item_paste(clipboard, cx)
                     })
-                });
+                }));
             div()
                 .id("composer-input-row")
                 .size_full()
@@ -488,17 +499,22 @@ impl Render for RightSidebarView {
             return div().size_full().into_any_element();
         };
         app.update(cx, |this, cx| {
-            let Some((pane_plan, inspector_w)) = this
-                .cached_views
-                .frame_ctx
-                .borrow()
-                .as_ref()
-                .map(|f| (f.pane_plan, f.inspector_w))
-            else {
-                return div().size_full().into_any_element();
-            };
-            this.render_right_sidebar_sheet(inspector_w, &pane_plan, false, cx)
-                .unwrap_or_else(|| div().size_full().into_any_element())
+            this.sample_in();
+            let el = (|| {
+                let Some((pane_plan, inspector_w)) = this
+                    .cached_views
+                    .frame_ctx
+                    .borrow()
+                    .as_ref()
+                    .map(|f| (f.pane_plan, f.inspector_w))
+                else {
+                    return div().size_full().into_any_element();
+                };
+                this.render_right_sidebar_sheet(inspector_w, &pane_plan, false, cx)
+                    .unwrap_or_else(|| div().size_full().into_any_element())
+            })();
+            this.sample_out();
+            el
         })
     }
 }
@@ -506,7 +522,7 @@ impl Render for RightSidebarView {
 impl MuApp {
     pub(super) fn appearance_cache_sig(&self) -> u64 {
         let mut h = SigHasher::new();
-        let a = &self.config.appearance;
+        let a = self.appearance();
         h.u64(a.theme as u64);
         h.str(&a.accent_hex);
         if let Some(ref bg) = a.panel_bg_hex {
@@ -519,6 +535,11 @@ impl MuApp {
         h.bool(a.show_provider_logos);
         h.str(&a.code_font);
         h.bool(self.reduced_motion);
+        h.u64(crate::ui::theme::revision());
+        // The inspector needs every part laid out in each frame.
+        if crate::ui::theme::inspecting() {
+            h.u64(self.cached_views.frame_tick);
+        }
         h.finish()
     }
 

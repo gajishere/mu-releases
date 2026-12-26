@@ -419,6 +419,7 @@ impl MuApp {
 
     /// Lanes + recent tools, rendered inside the run dock.
     pub(super) fn render_activity_body(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let _area = crate::ui::theme::enter(crate::ui::theme::tokens::Area::Tools);
         if !self.has_activity() {
             return None;
         }
@@ -622,7 +623,7 @@ impl MuApp {
                             div()
                                 .flex_shrink_0()
                                 .max_w(px(84.))
-                                .text_size(px(11.5))
+                                .text_size(crate::ui::theme::ts(11.5))
                                 .when(s_tone == StatusTone::Active, |d| d.font_medium())
                                 .text_color(name_color)
                                 .truncate()
@@ -639,7 +640,7 @@ impl MuApp {
                             div()
                                 .flex_1()
                                 .min_w_0()
-                                .text_size(px(10.))
+                                .text_size(crate::ui::theme::ts(10.))
                                 .text_color(p.ink_3)
                                 .truncate()
                                 .child(track.model_name.clone()),
@@ -651,7 +652,7 @@ impl MuApp {
             let label = SharedString::from(label);
             let status_text = move || {
                 div()
-                    .text_size(px(10.5))
+                    .text_size(crate::ui::theme::ts(10.5))
                     .when(s_tone == StatusTone::Active, |d| d.font_medium())
                     .text_color(status_ink)
                     .child(label.clone())
@@ -696,7 +697,7 @@ impl MuApp {
                 .child(status_text)
                 .child(
                     div()
-                        .text_size(px(10.))
+                        .text_size(crate::ui::theme::ts(10.))
                         .text_color(p.ink_3)
                         .child(track_dur_el),
                 );
@@ -825,7 +826,7 @@ impl MuApp {
                                 .child(
                                     div()
                                         .flex_shrink_0()
-                                        .text_size(px(11.))
+                                        .text_size(crate::ui::theme::ts(11.))
                                         .font_medium()
                                         .text_color(p.ink_1)
                                         .child(tool.verb.clone()),
@@ -835,7 +836,7 @@ impl MuApp {
                                         .flex_1()
                                         .min_w_0()
                                         .truncate()
-                                        .text_size(px(11.))
+                                        .text_size(crate::ui::theme::ts(11.))
                                         .text_color(p.ink_2)
                                         .child(tool.target.clone()),
                                 ),
@@ -843,7 +844,7 @@ impl MuApp {
                         .child(
                             div()
                                 .flex_shrink_0()
-                                .text_size(px(10.5))
+                                .text_size(crate::ui::theme::ts(10.5))
                                 .text_color(p.ink_3)
                                 .child(tool_dur_el),
                         ),
@@ -867,7 +868,7 @@ impl MuApp {
                         .py(px(2.))
                         .border_t_1()
                         .border_color(p.line)
-                        .text_size(px(10.5))
+                        .text_size(crate::ui::theme::ts(10.5))
                         .text_color(p.ink_3)
                         .cursor_pointer()
                         .hover(move |s| s.bg(hover_bg))

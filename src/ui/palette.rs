@@ -71,6 +71,52 @@ pub struct OledPalette {
     pub syn_macro: Rgba,
     pub backdrop: Rgba,
     pub is_light: bool,
+    pub ui: Fills,
+}
+
+/// What a theme may set apart from the colors above; without one it follows them.
+#[derive(Debug, Clone, Copy)]
+pub struct Fills {
+    /// `bg_0` as a solid color, for text on ink. `bg_0` itself is see-through over a picture.
+    pub base: Rgba,
+    pub accent: gpui_kit::Background,
+    /// The main button, where the theme gives it a color; it is the text color otherwise.
+    pub main: Option<gpui_kit::Background>,
+    pub accent_fg: Rgba,
+    pub accent_hover: Option<Rgba>,
+    pub quiet: Option<Rgba>,
+    pub quiet_fg: Option<Rgba>,
+    pub outline: Option<Rgba>,
+    pub pressed: Option<Rgba>,
+    pub selected: Option<Rgba>,
+    pub focus: Rgba,
+    pub disabled: Option<Rgba>,
+    pub header: Option<Rgba>,
+    pub active: Option<Rgba>,
+    pub line_numbers: Option<Rgba>,
+}
+
+impl Fills {
+    fn none() -> Self {
+        let c = Rgba { r: 0., g: 0., b: 0., a: 0. };
+        Self {
+            base: c,
+            accent: gpui_kit::Background::default(),
+            main: None,
+            accent_fg: c,
+            accent_hover: None,
+            quiet: None,
+            quiet_fg: None,
+            outline: None,
+            pressed: None,
+            selected: None,
+            focus: c,
+            disabled: None,
+            header: None,
+            active: None,
+            line_numbers: None,
+        }
+    }
 }
 
 impl OledPalette {
@@ -125,6 +171,7 @@ impl OledPalette {
                 syn_macro: rgb(0x64d2c6),
                 backdrop: rgba(0x000000d8),
                 is_light: false,
+                ui: Fills::none(),
             },
             SurfaceTheme::ObsidianCharcoal => Self {
                 bg_0: rgb(0x09090b),
@@ -159,6 +206,7 @@ impl OledPalette {
                 syn_macro: rgb(0x64d2c6),
                 backdrop: rgba(0x000000d4),
                 is_light: false,
+                ui: Fills::none(),
             },
             SurfaceTheme::MidnightSlate => Self {
                 bg_0: rgb(0x0b0f17),
@@ -193,6 +241,7 @@ impl OledPalette {
                 syn_macro: rgb(0x64d2c6),
                 backdrop: rgba(0x05080fd8),
                 is_light: false,
+                ui: Fills::none(),
             },
             SurfaceTheme::PaperLight => Self {
                 bg_0: rgb(0xf8f7f4),
@@ -227,6 +276,7 @@ impl OledPalette {
                 syn_macro: rgb(0x0d6861),
                 backdrop: rgba(0x16161866),
                 is_light: true,
+                ui: Fills::none(),
             },
         };
         if let Surface::Custom(color) = app.surface() {
@@ -234,7 +284,14 @@ impl OledPalette {
         }
         palette.signal_soft_fg = compute_accent_label_ink(&palette);
         palette.panel_bg = resolve_panel_bg(app.panel_bg_hex.as_deref(), &palette);
+        palette.follow();
         palette
+    }
+
+    /// Fills that follow the other colors.
+    pub(crate) fn follow(&mut self) {
+        (self.ui.base, self.ui.focus) = (self.bg_0, self.signal);
+        (self.ui.accent, self.ui.accent_fg) = (self.signal.into(), self.signal_fg);
     }
 
     /// This palette moved onto a background of any color. Panels and lines are steps of that color,
@@ -254,7 +311,7 @@ impl OledPalette {
         p
     }
 
-    fn moved_onto(mut self, bg: Rgba) -> Self {
+    pub(crate) fn moved_onto(mut self, bg: Rgba) -> Self {
         let (far, near) = if self.is_light { (rgb(0x000000), rgb(0xffffff)) } else { (rgb(0xffffff), rgb(0x000000)) };
         // Lightness steps of Paper and of the dark themes.
         let [s1, s2, s3, hover, line, strong] =
@@ -372,19 +429,25 @@ pub fn corner(base: f32) -> Pixels {
 }
 
 pub fn corner_px(base: f32) -> f32 {
-    base * f32::from_bits(CORNERS.load(std::sync::atomic::Ordering::Relaxed))
+    let share = crate::ui::theme::corner_share();
+    base * if share.is_nan() { f32::from_bits(CORNERS.load(std::sync::atomic::Ordering::Relaxed)) } else { share }
 }
 
 pub fn apply_gpui_theme(appearance: &AppearanceSettings, cx: &mut App) {
-    let corners = appearance.corner_style.radius_px() / CornerStyle::Balanced.radius_px();
+    use crate::ui::theme::{self, tokens::{Area, Role}};
+    let themed = theme::active().then(|| theme::style_now(Area::App));
+    let corners = match themed.as_ref().and_then(|s| s.skin.radius) {
+        Some(r) => r / Area::App.base_radius(),
+        None => appearance.corner_style.radius_px() / CornerStyle::Balanced.radius_px(),
+    };
     CORNERS.store(corners.to_bits(), std::sync::atomic::Ordering::Relaxed);
-    let mode = if appearance.surface().is_light() {
+    let p = themed.as_ref().map_or_else(|| OledPalette::from_appearance(appearance), |s| s.palette);
+    let mode = if p.is_light {
         ThemeMode::Light
     } else {
         ThemeMode::Dark
     };
     Theme::change(mode, None, cx);
-    let p = OledPalette::from_appearance(appearance);
     let theme = Theme::global_mut(cx);
     theme.font_family = crate::config::UI_FONT.into();
     theme.radius = corner(6.);
@@ -431,7 +494,114 @@ pub fn apply_gpui_theme(appearance: &AppearanceSettings, cx: &mut App) {
     if matches!(appearance.surface(), Surface::Custom(_)) {
         theme.colors.scrollbar_thumb_hover = Hsla::from(mix(p.line_strong, p.ink_3, 0.4));
     }
+    if let Some(s) = &themed {
+        theme.colors.background = Hsla::from(p.ui.base);
+        // Its corners are square: over a picture they would stick out of the table's round ones.
+        theme.colors.table_head.a = 0.;
+        theme.colors.ring = Hsla::from(p.ui.focus);
+        theme.colors.primary = s.values.get(&Role::Accent).and_then(theme::tokens::Value::color).map_or(p.signal, |c| c.rgba()).into();
+        theme.colors.primary_foreground = Hsla::from(p.ui.accent_fg);
+        if let Some(font) = s.text(Role::Font) {
+            theme.font_family = theme::fonts(font).0.into();
+        }
+        let bars = theme::style_now(Area::Scrollbars);
+        let c = |r: Role| bars.values.get(&r).and_then(theme::tokens::Value::color);
+        let bars_hover = theme::document().tokens.get(&theme::tokens::Token(Area::Scrollbars, Role::Hover)).and_then(theme::tokens::Value::color).map(|c| c.rgba());
+        let thumb = c(Role::Thumb).map_or(p.line_strong, |c| c.rgba());
+        theme.colors.scrollbar_thumb = Hsla::from(thumb);
+        theme.colors.scrollbar_thumb_hover = Hsla::from(bars_hover.unwrap_or_else(|| mix(thumb, p.ink_1, 0.25)));
+        if let Some(c) = c(Role::Track) {
+            theme.colors.scrollbar = Hsla::from(c.rgba());
+        }
+    }
     Theme::sync_base(cx);
+    if let Some(s) = &themed {
+        style_headings(&s.palette, cx);
+        // Tables lay this under their round corners, where it shows on anything but itself.
+        gpui_kit::base::Theme::global_mut(cx).tokens.colors.background.a = 0.;
+        if let Some(w) = theme::number(Area::Scrollbars, Role::Width).map(px) {
+            let bars = Theme::global(cx);
+            let (rest, over, track) = (bars.colors.scrollbar_thumb, bars.colors.scrollbar_thumb_hover, bars.colors.scrollbar);
+            let base = gpui_kit::base::Theme::global_mut(cx);
+            // The widget keeps a lane of 16 px; the handle sits in its middle.
+            let inset = ((px(16.) - w) / 2.).max(px(0.));
+            base.scrollbar = base.scrollbar.clone().with_styles(
+                gpui_kit::base::ScrollbarStyles::default()
+                    .track(|t| t.bg(track))
+                    .track_hover(|t| t.bg(track))
+                    .track_active(|t| t.bg(track))
+                    .thumb(|t| t.bg(rest).width(w).inset(inset).radius(w / 2.))
+                    .thumb_hover(|t| t.bg(over).width(w).inset(inset).radius(w / 2.))
+                    .thumb_active(|t| t.bg(over).width(w).inset(inset).radius(w / 2.)),
+            );
+        }
+    }
+}
+
+pub fn clear(c: Rgba) -> Rgba {
+    Rgba { a: 0., ..c }
+}
+
+/// The main button's fill: the text color, unless the theme gives buttons a color of their own.
+pub fn main_fill<E: gpui_kit::Styled>(el: E, p: impl std::borrow::Borrow<OledPalette>) -> E {
+    let p = p.borrow();
+    match p.ui.main {
+        Some(b) => el.bg(b),
+        None => el.bg(p.ink_1),
+    }
+}
+
+/// Headings in answers. Text views without a style of their own take them from here.
+fn style_headings(p: &OledPalette, cx: &mut App) {
+    use crate::ui::theme::{self, tokens::{Area, Role}};
+    use gpui_kit::{StyleRefinement, Styled as _};
+    if !headings_styled() {
+        return;
+    }
+    let head = theme::style_now(Area::Headings);
+    let size = head.number(Role::TextSize).unwrap_or(100.) / 100.;
+    let ink = head.palette.ink_1;
+    let theme = Theme::global(cx);
+    let rounded = |mut s: StyleRefinement| {
+        let r = Some(theme.radius.into());
+        (s.corner_radii.top_left, s.corner_radii.top_right, s.corner_radii.bottom_left, s.corner_radii.bottom_right) = (r, r, r, r);
+        s
+    };
+    let mut table = rounded(StyleRefinement::default());
+    table.overflow.x = Some(gpui_kit::Overflow::Scroll);
+    table.background = table_wash();
+    let style = gpui_kit::base::TextViewStyle::default()
+        .with_foreground(theme.foreground)
+        .with_muted_foreground(theme.muted_foreground)
+        .with_link(theme.link)
+        .with_link_hover(theme.link_hover)
+        .with_selection(theme.selection)
+        .with_code_background(theme.muted)
+        .with_border(theme.border)
+        .with_code_block(rounded(StyleRefinement::default()))
+        .with_table(table)
+        .with_table_head(StyleRefinement::default().bg(theme.table_head).text_color(theme.table_head_foreground))
+        .with_table_row_hover(theme.table_hover)
+        .with_inline_code(gpui_kit::HighlightStyle { background_color: Some(theme.accent), ..Default::default() })
+        .with_dark(!p.is_light)
+        .with_heading(move |level| {
+            let em = [2., 1.5, 1.25, 1.125, 1., 1.][(level.clamp(1, 6) - 1) as usize];
+            let s = StyleRefinement::default().text_color(ink).text_size(gpui_kit::px(14. * em * size));
+            theme::letters_of(s, &head)
+        });
+    gpui_kit::base::TextViewDefaults::global(cx).with_style(style).install(cx);
+}
+
+/// Tables in a theme: a breath of the text color, on any background. mu's own look keeps its panel.
+pub fn table_wash() -> Option<gpui_kit::Fill> {
+    use crate::ui::theme;
+    theme::active().then(|| Rgba { a: 0.045, ..theme::style_now(theme::tokens::Area::AgentMessage).palette.ink_1 }.into())
+}
+
+/// The theme says something about headings.
+pub fn headings_styled() -> bool {
+    use crate::ui::theme::{self, tokens::Area};
+    theme::active() && theme::document().tokens.keys().any(|t| t.0 == Area::Headings)
 }
 
 pub fn srgb_to_linear(channel: f32) -> f32 {
@@ -468,12 +638,12 @@ pub fn wants_light_text(bg: Rgba) -> bool {
     wcag_contrast(rgb(0xffffff), bg) > wcag_contrast(rgb(0x000000), bg)
 }
 
-fn mix(a: Rgba, b: Rgba, t: f32) -> Rgba {
+pub(crate) fn mix(a: Rgba, b: Rgba, t: f32) -> Rgba {
     blend_over(Rgba { a: t, ..b }, a)
 }
 
 /// `c`, made darker or lighter toward `far` (black or white), in its own hue, only as much as `need` asks for on all of `backs`.
-fn readable(c: Rgba, far: Rgba, backs: &[Rgba], need: f32) -> Rgba {
+pub(crate) fn readable(c: Rgba, far: Rgba, backs: &[Rgba], need: f32) -> Rgba {
     let fits = |c: &Rgba| backs.iter().all(|&b| wcag_contrast(*c, b) >= need);
     if fits(&c) {
         return c;
@@ -483,7 +653,7 @@ fn readable(c: Rgba, far: Rgba, backs: &[Rgba], need: f32) -> Rgba {
 }
 
 /// Lightness (0 to 1) and the two hue axes of OKLab, where equal steps look equal.
-fn oklab(c: Rgba) -> [f32; 3] {
+pub(crate) fn oklab(c: Rgba) -> [f32; 3] {
     let [r, g, b] = [c.r, c.g, c.b].map(srgb_to_linear);
     let l = (0.412_221_47 * r + 0.536_332_54 * g + 0.051_445_995 * b).cbrt();
     let m = (0.211_903_5 * r + 0.680_699_5 * g + 0.107_396_96 * b).cbrt();
@@ -496,7 +666,7 @@ fn oklab(c: Rgba) -> [f32; 3] {
 }
 
 /// The closest color a screen can show, with less color rather than another hue.
-fn from_oklab([l, a, b]: [f32; 3]) -> Rgba {
+pub(crate) fn from_oklab([l, a, b]: [f32; 3]) -> Rgba {
     let l = l.clamp(0., 1.);
     let linear = |k: f32| {
         let (a, b) = (a * k, b * k);
@@ -526,7 +696,7 @@ pub fn shadow_strength(p: &OledPalette) -> f32 {
     if p.is_light { 1. } else { (1. - 2.5 * (oklab(p.bg_0)[0] - 0.2).max(0.)).max(0.3) }
 }
 
-fn at_lightness(c: Rgba, l: f32) -> Rgba {
+pub(crate) fn at_lightness(c: Rgba, l: f32) -> Rgba {
     let [_, a, b] = oklab(c);
     from_oklab([l, a, b])
 }
@@ -560,7 +730,7 @@ pub fn resolve_panel_bg(panel_bg_hex: Option<&str>, p: &OledPalette) -> Rgba {
 /// Returns high-contrast ink over any solid fill, preferring `#161618` or `#FFFFFF`
 /// when the stronger choice meets WCAG AA normal text (4.5:1), and falling back to
 /// pure black `#000000` when neither passes (such as mid-grays like `#777777`).
-pub fn best_contrast_ink(bg: Rgba) -> Rgba {
+pub(crate) fn best_contrast_ink(bg: Rgba) -> Rgba {
     let dark = rgb(0x161618);
     let light = rgb(0xFFFFFF);
     let light_ratio = wcag_contrast(light, bg);
@@ -580,7 +750,7 @@ pub fn best_contrast_ink(bg: Rgba) -> Rgba {
     }
 }
 
-fn compute_accent_label_ink(p: &OledPalette) -> Rgba {
+pub(crate) fn compute_accent_label_ink(p: &OledPalette) -> Rgba {
     let surfaces = [
         p.bg_0,
         p.bg_1,

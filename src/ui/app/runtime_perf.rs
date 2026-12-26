@@ -1195,6 +1195,9 @@ pub(super) struct PendingQuestionItemWire<'a> {
     /// Parallel to `options`; may be empty.
     descriptions: &'a [String],
     recommended: Option<usize>,
+    /// One per option ("" for none), fetched with `media`. Left out when there are none.
+    #[serde(skip_serializing_if = "<[String]>::is_empty")]
+    pictures: &'a [String],
     /// The answer is a key or password: the phone hides what is typed.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     secret: bool,
@@ -1205,6 +1208,7 @@ impl PendingQuestionItemWire<'_> {
     fn keep_options(&mut self, n: usize) {
         self.options = &self.options[..self.options.len().min(n)];
         self.descriptions = &self.descriptions[..self.descriptions.len().min(n)];
+        self.pictures = &self.pictures[..self.pictures.len().min(n)];
         self.recommended = self.recommended.filter(|&i| i < self.options.len());
     }
 }
@@ -1247,6 +1251,7 @@ pub(super) fn question_wire(pq: &PendingQuestion) -> PendingQuestionWire<'_> {
                     header: &it.header,
                     descriptions: &it.descriptions,
                     recommended: it.recommended,
+                    pictures: &it.pictures,
                     secret: pq.secret.is_some(),
                 };
                 // "Choose another folder…" opens a dialog on the desktop, so a phone is not
@@ -2526,6 +2531,7 @@ mod tests {
                 header: String::new(),
                 options: vec!["Yes".into(), "No".into()],
                 descriptions: vec![String::new(), String::new()],
+                pictures: Vec::new(),
                 recommended: None,
                 multi_select: false,
                 selected: Vec::new(),

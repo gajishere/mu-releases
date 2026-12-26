@@ -70,7 +70,6 @@ use crate::ui::assets::provider_svg_path;
 use crate::ui::command_palette::CommandPaletteState;
 use crate::ui::fluid_controls::{
     FluidControlRegistry, FluidControlVisuals, SessionSwitchState, is_fluid_active, lerp_rgba,
-    transparent_of,
 };
 use crate::ui::motion::{MotionSpec, RefreshPolicy, detect_system_reduced_motion};
 use crate::ui::palette::{ACCENT_PRESETS, OledPalette, apply_gpui_theme, parse_hex_rgb};
@@ -105,7 +104,8 @@ use project_filter::in_project;
 use session_rail::{SessionFilter, side_slide_duration};
 mod layout_view;
 mod map_view;
-mod theme_view;
+mod look;
+mod studio;
 mod background_color;
 mod panel_color;
 mod palette_view;
@@ -129,6 +129,7 @@ mod agent_setup;
 mod markdown_cache;
 mod media_view;
 mod cleanup_view;
+mod mu_design_view;
 mod proof_view;
 mod secret_view;
 mod side_tasks;
@@ -163,6 +164,8 @@ struct QuestionPromptItem {
     options: Vec<String>,
     /// One-line explanation per option (parallel to `options`; empty when none).
     descriptions: Vec<String>,
+    /// A picture per option (parallel to `options`, "" for one without); empty when none has one.
+    pictures: Vec<String>,
     /// The option the agent recommends; preselected for single-select questions.
     recommended: Option<usize>,
     multi_select: bool,
@@ -363,6 +366,7 @@ const fn se(
 
 const SETTINGS_INDEX: &[SettingEntry] = &[
     // Appearance
+    se("set-look", SettingsTab::Appearance, "Your theme", "Backgrounds, colors, letters and shapes of every part, in the Theme Studio", "theme studio look skin wallpaper gradient picture background bubbles library import export standard reset"),
     se("set-theme", SettingsTab::Appearance, "Surface theme", "Pick a ready-made theme, or Custom for any background color", "theme surface amoled pure black dark light custom background color hex any own"),
     se("set-accent", SettingsTab::Appearance, "Accent color", "Pick a preset swatch or enter any 6-digit hex code", "accent color hex pink crimson violet blue emerald amber"),
     se("set-panel-color", SettingsTab::Appearance, "Panel color", "Background for the Sessions and Workspace Inspector panels", "panel color background sidebar sessions inspector custom hex match theme"),
@@ -420,6 +424,7 @@ const SETTINGS_INDEX: &[SettingEntry] = &[
     se("set-keep-running", SettingsTab::Safety, "Keep running when closed", "Closing the window hides mu and lets your sessions finish. Open it again or quit it from the icon beside the clock.", "background tray close quit exit minimize hide keep running"),
     se("set-protected", SettingsTab::Safety, "Protected file globs", "", "protected files env pem git secrets"),
     // Tabs that used to show everything while searching: one entry per section
+    se("mu-design", SettingsTab::McpSkills, "Mu Design", "Designs, builds and polishes web pages in several passes. More workers make it faster and use more of your plan.", "mu design addon add-on skill web page website landing visual worker taste node chrome"),
     se("mcp-servers", SettingsTab::McpSkills, "MCP Servers (forwarded via mcp-servers.json)", "", "mcp servers model context protocol tools command args stdio add"),
     se("mcp-skills", SettingsTab::McpSkills, "Universal /slash Skills", "", "skills slash commands prompts discovered custom rescan add"),
     se("automations", SettingsTab::Automations, "Scheduled Background Automations", "Run recurring agent checks in the background with Windows toast alerts when done.", "automations schedule scheduled recurring cron interval jobs timer run now"),
@@ -450,7 +455,7 @@ impl SettingRow {
     fn hint_el(&self, p: &OledPalette) -> Option<AnyElement> {
         self.m.via_keyword.as_ref().map(|k| {
             div()
-                .text_size(px(11.))
+                .text_size(crate::ui::theme::ts(11.))
                 .text_color(p.ink_3)
                 .child(format!("matches \u{201c}{k}\u{201d}"))
                 .into_any_element()
@@ -772,7 +777,9 @@ pub struct MuApp {
     settings_overlay: crate::ui::fluid_overlay::FluidOverlayState<()>,
     new_session_overlay: crate::ui::fluid_overlay::FluidOverlayState<()>,
     shortcuts_overlay: crate::ui::fluid_overlay::FluidOverlayState<()>,
-    theme_studio_overlay: crate::ui::fluid_overlay::FluidOverlayState<()>,
+    look: look::Look,
+    /// The Theme Studio, while it is open.
+    studio: Option<studio::Studio>,
     status_notice_anim: crate::ui::fluid_feedback::FluidNoticeState,
     files_load_anim: crate::ui::fluid_feedback::FluidPanelLoadState,
     live_view_load_anim: crate::ui::fluid_feedback::FluidPanelLoadState,
@@ -800,7 +807,6 @@ pub struct MuApp {
     adv_appearance_open: bool,
     adv_providers_open: bool,
     accent_hex_input: Entity<InputState>,
-    theme_studio: theme_view::ThemeStudioOverlay,
     background_color: background_color::BackgroundColor,
     panel_color: panel_color::PanelColorControl,
     code_font_input: Entity<InputState>,
@@ -824,6 +830,7 @@ pub struct MuApp {
     provider_quotas: ProviderQuotas,
     proofs: proof_view::Proofs,
     cleanup: cleanup_view::Cleanup,
+    mu_design: mu_design_view::MuDesign,
     quotas_refreshing: bool,
     last_quota_refresh: Option<std::time::Instant>,
     provider_catalog: ProviderCatalogState,
@@ -922,6 +929,7 @@ impl MuApp {
         let provider_catalog = ProviderCatalogState::load_cached_or_default();
 
         apply_gpui_theme(&config.appearance, cx);
+        let (look, look_notice) = look::Look::load(&config.appearance);
 
         let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
         let mut draft_session = Session::new_blank(
@@ -1138,8 +1146,6 @@ impl MuApp {
         subscriptions.push(cx.observe_window_bounds(window, |this, window, cx| {
             this.on_window_bounds(window, cx);
         }));
-        let theme_studio =
-            theme_view::ThemeStudioOverlay::new(&config.appearance, window, cx, &mut subscriptions);
         let background_color =
             background_color::BackgroundColor::new(&config.appearance, window, cx, &mut subscriptions);
         let panel_color =
@@ -1454,7 +1460,6 @@ impl MuApp {
                         format!("#{}", raw.to_uppercase())
                     };
                     this.config.appearance.accent_hex = normalized;
-                    apply_gpui_theme(&this.config.appearance, cx);
                     this.save_config_debounced(cx);
                     cx.notify();
                 }
@@ -1463,7 +1468,6 @@ impl MuApp {
         subscriptions.push(cx.subscribe(&code_font_input, |this, state, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
                 this.config.appearance.code_font = state.read(cx).value().to_string();
-                apply_gpui_theme(&this.config.appearance, cx);
                 this.save_config_debounced(cx);
                 cx.notify();
             }
@@ -1772,6 +1776,7 @@ impl MuApp {
         subscriptions.push(cx.on_app_quit(|this, _cx| {
             // A run still in flight will never send its end event: check the guarded files now.
             this.guard_check_on_quit();
+            crate::ui::theme::store::end_start();
             this.save_window_state(_cx);
             this.flush_config_now();
             this.save_sessions_now();
@@ -2235,7 +2240,8 @@ impl MuApp {
             settings_overlay: crate::ui::fluid_overlay::FluidOverlayState::new(),
             new_session_overlay: crate::ui::fluid_overlay::FluidOverlayState::new(),
             shortcuts_overlay: crate::ui::fluid_overlay::FluidOverlayState::new(),
-            theme_studio_overlay: crate::ui::fluid_overlay::FluidOverlayState::new(),
+            look,
+            studio: None,
             status_notice_anim: crate::ui::fluid_feedback::FluidNoticeState::new(),
             files_load_anim: crate::ui::fluid_feedback::FluidPanelLoadState::new(),
             live_view_load_anim: crate::ui::fluid_feedback::FluidPanelLoadState::new(),
@@ -2270,7 +2276,6 @@ impl MuApp {
             adv_providers_open: false,
             accent_hex_input,
             background_color,
-            theme_studio,
             panel_color,
             code_font_input,
             pi_bin_input,
@@ -2285,11 +2290,12 @@ impl MuApp {
             compact_threshold_input,
             compact_max_tokens_input,
             compact_limit_model: None,
-            status_notice: load_notice.clone(),
+            status_notice: load_notice.clone().or(look_notice),
             status_notice_stamp: None,
             provider_quotas: ProviderQuotas::load(),
             proofs: proof_view::Proofs::load(),
             cleanup: Default::default(),
+            mu_design: Default::default(),
             quotas_refreshing: false,
             last_quota_refresh: Some(std::time::Instant::now()),
             provider_catalog,
@@ -2340,6 +2346,7 @@ impl MuApp {
             });
         }
         app.rebuild_skills_cache_if_dirty();
+        app.start_mu_design(cx);
         app.ensure_workspace_files_indexed(cx);
         app.warm_active_lead();
         app.maybe_startup_update_check(cx);
@@ -3026,11 +3033,11 @@ impl MuApp {
         &mut self,
         session_id: String,
         mut agent_prompt: String,
-        images: Vec<ImageAttachment>,
+        mut images: Vec<ImageAttachment>,
         checkpoint_prompt_id: Option<String>,
         cx: &mut Context<Self>,
     ) -> Option<mpsc::UnboundedSender<RpcUserCommand>> {
-        if self.closing.is_some() {
+        if self.closing.is_some() || self.hold_for_workers(&session_id, &mut agent_prompt, &mut images, &checkpoint_prompt_id, cx) {
             return None;
         }
         if self.session_by_id(&session_id).is_some_and(|s| s.chat) {
@@ -3348,15 +3355,15 @@ impl MuApp {
     }
 
     fn palette(&self) -> OledPalette {
-        OledPalette::from_appearance(&self.config.appearance)
+        crate::ui::theme::palette()
     }
 
     fn fs(&self, base: f32) -> gpui_kit::Pixels {
-        px((base + self.config.appearance.font_scale.delta_px()).max(11.0))
+        crate::ui::theme::scaled(base, self.appearance().font_scale)
     }
 
     fn rad(&self) -> gpui_kit::Pixels {
-        px(self.config.appearance.corner_style.radius_px())
+        crate::ui::palette::corner(crate::config::CornerStyle::Balanced.radius_px())
     }
 
     /// Corner of a highlight inside a `rad` frame with a 1 px border and 2 px padding, so both
@@ -3393,8 +3400,8 @@ impl MuApp {
     }
 
     fn motion(&self) -> MotionSpec {
-        MotionSpec::new(self.config.appearance.animation_feel, self.reduced_motion)
-            .with_high_refresh(self.config.appearance.high_refresh_120hz)
+        MotionSpec::new(self.appearance().animation_feel, self.reduced_motion)
+            .with_high_refresh(self.appearance().high_refresh_120hz)
     }
 
     fn main_content_left_pad(
@@ -5697,7 +5704,6 @@ impl MuApp {
     fn has_dismissible_overlay_open(&self) -> bool {
         self.palette_open
             || self.settings_open
-            || self.theme_studio.open
             || self.new_session_modal_open
             || self.shortcuts_open
             || self.bots.open
@@ -5713,7 +5719,6 @@ impl MuApp {
         // Narrower than the Esc list: the node popover and inline editors sit beside a usable composer.
         self.palette_open
             || self.settings_open
-            || self.theme_studio.open
             || self.new_session_modal_open
             || self.shortcuts_open
             || self.bots.open
@@ -6531,7 +6536,6 @@ impl MuApp {
                 if let Some(hex) = params.get("accent_hex").and_then(|v| v.as_str()) {
                     if parse_hex_rgb(hex).is_some() {
                         self.config.appearance.accent_hex = hex.trim().to_string();
-                        apply_gpui_theme(&self.config.appearance, cx);
                         updated.push("accent_hex");
                     }
                 }
@@ -6572,6 +6576,7 @@ impl MuApp {
             "show_media" => self.show_media_control(session_id, params, cx),
             "suggest_task" => self.suggest_task_control(session_id, params, cx),
             "switch_folder" => self.switch_folder_control(session_id, params, cx),
+            "offer_workers" => self.offer_workers_control(session_id, cx),
             "suggest_reply" => {
                 let text = params
                     .get("text")
@@ -6645,7 +6650,7 @@ impl MuApp {
             }
             other => json!({
                 "ok": false,
-                "error": format!("Unknown control action `{other}`. Valid actions: state, transcript, set_chain, add_stage, update_stage, remove_stage, save_template, apply_template, delete_template, set_default_template, update_settings, ask_question, ask_secret, suggest_reply, suggest_task, switch_folder, update_checklist, show_media, research, research_ask, research_start, research_stop, research_check, research_pdf, research_view, research_status, new_chat, dispatch_workers, stop_worker, make_image"),
+                "error": format!("Unknown control action `{other}`. Valid actions: state, transcript, set_chain, add_stage, update_stage, remove_stage, save_template, apply_template, delete_template, set_default_template, update_settings, ask_question, ask_secret, suggest_reply, suggest_task, switch_folder, offer_workers, update_checklist, show_media, research, research_ask, research_start, research_stop, research_check, research_pdf, research_view, research_status, new_chat, dispatch_workers, stop_worker, make_image"),
             }),
         }
     }
@@ -7384,19 +7389,8 @@ impl MuApp {
         }
         let was_settings = self.settings_open;
         let was_new_session = self.new_session_modal_open;
-        let was_theme_studio = self.theme_studio.open;
         let was_node_popover = self.selected_node_id.is_some();
         self.close_overlays(cx);
-        if was_theme_studio && self.settings_open {
-            // Theme Studio closed back to Settings: return focus into Settings.
-            window.focus(&self.settings_focus_handle, cx);
-            crate::ui::a11y::schedule_initial_scope_focus(
-                self.settings_focus_handle.clone(),
-                window,
-                cx,
-            );
-            return;
-        }
         if (was_settings && !self.settings_open) || (was_new_session && !self.new_session_modal_open) {
             self.restore_closed_modal_focus(window, cx);
         } else if was_node_popover
@@ -7438,12 +7432,6 @@ impl MuApp {
             cx.notify();
             return;
         }
-        // Theme Studio sits on top of Settings: one Esc closes only the Studio.
-        if self.theme_studio.open {
-            self.theme_studio.close();
-            cx.notify();
-            return;
-        }
         let had_overlay = self.has_dismissible_overlay_open();
         if !had_overlay && self.layout.compact_overlay.take().is_some() {
             cx.notify();
@@ -7468,7 +7456,6 @@ impl MuApp {
         self.palette_open = false;
         self.palette_state.close();
         self.settings_open = false;
-        self.theme_studio.close();
         self.new_session_modal_open = false;
         self.shortcuts_open = false;
         self.close_bots(cx);
@@ -8243,7 +8230,7 @@ impl MuApp {
     }
 
     fn submit_prompt(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.has_modal_overlay_open() {
+        if self.has_modal_overlay_open() || self.studio.as_ref().is_some_and(|s| s.holds_workspace()) {
             return;
         }
         if self.closing.is_some() {
@@ -9496,14 +9483,17 @@ impl MuApp {
                 reply,
             } => {
                 if action.eq_ignore_ascii_case("ask_question") {
-                    let items = parse_question_items(&params);
-                    if items.is_empty() {
+                    let mut items = parse_question_items(&params);
+                    let folder = self.session_by_id(&session_id).filter(|s| s.has_folder()).map(|s| s.working_dir.clone());
+                    let wrong = if items.is_empty() {
+                        Some("Missing `question` (or `questions` array)".to_string())
+                    } else {
+                        mu_design_view::check_question_pictures(&mut items, folder.as_deref()).err()
+                    };
+                    if let Some(error) = wrong {
                         if let Ok(mut guard) = reply.lock() {
                             if let Some(tx) = guard.take() {
-                                let _ = tx.send(json!({
-                                    "ok": false,
-                                    "error": "Missing `question` (or `questions` array)"
-                                }));
+                                let _ = tx.send(json!({"ok": false, "error": error}));
                             }
                         }
                     } else {
@@ -10016,6 +10006,7 @@ impl MuApp {
                     return true;
                 }
                 self.ask_for_folder(&session_id, cx);
+                self.offer_workers_if_asked(&session_id, cx);
 
                 let is_background = self.active_session().id != session_id;
                 let bg_workers_live = self.workers.has_active_waves(&session_id);
@@ -10713,6 +10704,7 @@ impl MuApp {
         pane_plan: &crate::ui::layout::ResponsivePanePlan,
         cx: &mut Context<Self>,
     ) -> Div {
+        let _area = crate::ui::theme::enter(crate::ui::theme::tokens::Area::TopBar);
         let p = self.palette();
         let motion = self.motion();
         let rad = px(6.);
@@ -10769,16 +10761,25 @@ impl MuApp {
             p.hover,
         );
 
+        let themed = crate::ui::theme::active();
         div()
             .w_full()
             .flex()
             .flex_col()
             .bg(p.bg_0)
+            .relative()
+            .map(|d| crate::ui::theme::skin(d, crate::ui::theme::tokens::Area::TopBar))
             .child(
                 TitleBar::new()
                     .h(px(40.))
-                    .bg(p.bg_0)
-                    .border_color(p.line)
+                    .bg(if themed { crate::ui::palette::clear(p.bg_0) } else { p.bg_0 })
+                    .border_color(
+                        if crate::ui::theme::flag(crate::ui::theme::tokens::Area::TopBar, crate::ui::theme::tokens::Role::Dividers) == Some(false) {
+                            crate::ui::palette::clear(p.line)
+                        } else {
+                            p.line
+                        },
+                    )
                     .child(
                         div()
                             .flex_1()
@@ -10865,7 +10866,7 @@ impl MuApp {
                                                 )
                                                 .child(
                                                     div()
-                                                        .text_size(px(12.5))
+                                                        .text_size(crate::ui::theme::ts(12.5))
                                                         .text_color(ink)
                                                         .child("Naming…"),
                                                 )
@@ -10882,7 +10883,7 @@ impl MuApp {
                                         div()
                                             .min_w_0()
                                             .max_w(px(top_bar.title_max_width_px))
-                                            .text_size(px(12.5))
+                                            .text_size(crate::ui::theme::ts(12.5))
                                             .font_medium()
                                             .text_color(p.ink_1)
                                             .truncate()
@@ -10940,7 +10941,7 @@ impl MuApp {
                                                 div()
                                                     .min_w_0()
                                                     .max_w(px(top_bar.workdir_label_max_width_px))
-                                                    .text_size(px(11.5))
+                                                    .text_size(crate::ui::theme::ts(11.5))
                                                     .text_color(if no_folder { p.ink_1 } else { p.ink_3 })
                                                     .truncate()
                                                     .child(if sess.chat {
@@ -10994,7 +10995,7 @@ impl MuApp {
                                                         })
                                                         .max_w(px(top_bar.notice_max_width_px))
                                                         .truncate()
-                                                        .text_size(px(11.))
+                                                        .text_size(crate::ui::theme::ts(11.))
                                                         .text_color(if self.closing.is_some() { p.ink_1 } else { p.ink_3 })
                                                         .mr_1()
                                                         .child(note),
@@ -11033,7 +11034,7 @@ impl MuApp {
                                                     }),
                                             );
                                         let pct_el = div()
-                                            .text_size(px(11.))
+                                            .text_size(crate::ui::theme::ts(11.))
                                             .text_color(pct_color)
                                             .child(ctx_label.clone());
                                         if has_context {
@@ -11075,13 +11076,13 @@ impl MuApp {
                                                     .when(top_bar.show_compact_label, |d| {
                                                         d.child(
                                                             div()
-                                                                .text_size(px(11.))
+                                                                .text_size(crate::ui::theme::ts(11.))
                                                                 .text_color(p.line_strong)
                                                                 .child("·"),
                                                         )
                                                         .child(
                                                             div()
-                                                                .text_size(px(11.))
+                                                                .text_size(crate::ui::theme::ts(11.))
                                                                 .font_medium()
                                                                 .text_color(if ctx_pct >= 85.0 {
                                                                     p.signal_soft_fg
@@ -11144,7 +11145,7 @@ impl MuApp {
                                                 }))
                                                 .child(
                                                     div()
-                                                        .text_size(px(11.))
+                                                        .text_size(crate::ui::theme::ts(11.))
                                                         .font_medium()
                                                         .text_color(p.diff_add_fg)
                                                         .child(format!("+{total_added}")),
@@ -11152,7 +11153,7 @@ impl MuApp {
                                                 .when(total_removed > 0, |d| {
                                                     d.child(
                                                         div()
-                                                            .text_size(px(11.))
+                                                            .text_size(crate::ui::theme::ts(11.))
                                                             .font_medium()
                                                             .text_color(p.diff_del_fg)
                                                             .child(format!("-{total_removed}")),
@@ -11211,7 +11212,7 @@ impl MuApp {
                                             .when(top_bar.show_live_label, |d| {
                                                 d.child(
                                                     div()
-                                                        .text_size(px(11.5))
+                                                        .text_size(crate::ui::theme::ts(11.5))
                                                         .text_color(if self.live_view_open {
                                                             p.signal_soft_fg
                                                         } else {
@@ -11318,7 +11319,7 @@ impl MuApp {
                         .gap_2()
                         .child(
                             div()
-                                .text_size(px(11.))
+                                .text_size(crate::ui::theme::ts(11.))
                                 .text_color(p.ink_3)
                                 .child("Working folder"),
                         )
@@ -11372,6 +11373,7 @@ impl MuApp {
         left_rail_sig: u64,
         _cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
+        let _area = crate::ui::theme::enter(crate::ui::theme::tokens::Area::Sidebar);
         let rail_animating = docked_slide.animating;
         if !pane_plan.sessions.is_docked() && !rail_animating {
             return None;
@@ -11410,6 +11412,7 @@ impl MuApp {
                     crate::ui::layout::PaneSide::Sessions,
                     shadow_progress,
                 ))
+                .map(|d| crate::ui::theme::skin(d.children(crate::ui::theme::backdrop(crate::ui::theme::document::Place::Sidebar)), crate::ui::theme::tokens::Area::Sidebar))
                 .when(is_open, |d| {
                     d.occlude().on_mouse_down(MouseButton::Left, |_, _, cx| {
                         cx.stop_propagation();
@@ -11434,6 +11437,7 @@ impl MuApp {
         wrap_floating: bool,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
+        let _area = crate::ui::theme::enter(crate::ui::theme::tokens::Area::Sidebar);
         let rail_animating = !overlay_mode && docked_slide.is_some_and(|g| g.animating);
         if !overlay_mode && !pane_plan.sessions.is_docked() && !rail_animating {
             return None;
@@ -11451,7 +11455,7 @@ impl MuApp {
         let is_open = overlay_mode || self.sessions_open;
         let motion = self.motion();
         let fluid = self.fluid_motion_active();
-        let transparent_hover = transparent_of(p.hover);
+        let transparent_hover = crate::ui::palette::clear(p.hover);
         let (new_sess_vis, new_sess_h, _) =
             self.fluid_control_visuals("new-session-btn", transparent_hover, p.hover);
         let (open_settings_vis, open_settings_h, _) =
@@ -11870,7 +11874,7 @@ impl MuApp {
                                         .px(px(8.))
                                         .py(px(4.))
                                         .rounded(crate::ui::palette::corner(5.))
-                                        .bg(p.ink_1)
+                                        .map(|d| crate::ui::theme::button(crate::ui::palette::main_fill(d, p)))
                                         .cursor_pointer()
                                         .on_mouse_down(
                                             MouseButton::Left,
@@ -11882,7 +11886,7 @@ impl MuApp {
                                             div()
                                                 .text_size(self.fs(12.))
                                                 .font_medium()
-                                                .text_color(p.bg_0)
+                                                .text_color(if p.ui.main.is_some() { p.ui.accent_fg } else { p.ui.base })
                                                 .child("Save"),
                                         ),
                                 ),
@@ -12449,7 +12453,7 @@ impl MuApp {
                                         .min_w_0()
                                         .child(
                                             div()
-                                                .text_size(px(11.5))
+                                                .text_size(crate::ui::theme::ts(11.5))
                                                 .font_medium()
                                                 .text_color(p.ink_1)
                                                 .truncate()
@@ -12488,7 +12492,7 @@ impl MuApp {
                                                 }))
                                                 .child(
                                                     div()
-                                                        .text_size(px(10.5))
+                                                        .text_size(crate::ui::theme::ts(10.5))
                                                         .text_color(if refreshing { p.signal } else { p.ink_1 })
                                                         .child(if refreshing { "Syncing…" } else { "Refresh" }),
                                                 ),
@@ -12553,7 +12557,7 @@ impl MuApp {
                                                 }))
                                                 .child(
                                                     div()
-                                                        .text_size(px(10.5))
+                                                        .text_size(crate::ui::theme::ts(10.5))
                                                         .when(active, |d| d.font_medium())
                                                         .text_color(if active { p.ink_1 } else { p.ink_3 })
                                                         .child(tab.label()),
@@ -12589,7 +12593,7 @@ impl MuApp {
                                             .id("prov-upd-models-summary")
                                             .min_w_0()
                                             .truncate()
-                                            .text_size(px(10.5))
+                                            .text_size(crate::ui::theme::ts(10.5))
                                             .text_color(p.ink_2)
                                             .tooltip(move |window, cx| {
                                                 gpui_kit::component::tooltip::Tooltip::new(
@@ -12639,7 +12643,7 @@ impl MuApp {
                                                     }))
                                                     .child(
                                                         div()
-                                                            .text_size(px(10.5))
+                                                            .text_size(crate::ui::theme::ts(10.5))
                                                             .text_color(if auto_startup { p.signal } else { p.ink_2 })
                                                             .child(if auto_startup {
                                                                 "Startup: On"
@@ -12678,7 +12682,7 @@ impl MuApp {
                                                     }))
                                                     .child(
                                                         div()
-                                                            .text_size(px(10.5))
+                                                            .text_size(crate::ui::theme::ts(10.5))
                                                             .text_color(p.ink_2)
                                                             .child(format!("Auto: {interval_label}")),
                                                     ),
@@ -12728,13 +12732,13 @@ impl MuApp {
                                                                     ))
                                                                     .child(
                                                                         div()
-                                                                            .text_size(px(10.5))
+                                                                            .text_size(crate::ui::theme::ts(10.5))
                                                                             .text_color(p.ink_1)
                                                                             .child(st.provider.label()),
                                                                     )
                                                                     .child(
                                                                         div()
-                                                                            .text_size(px(10.))
+                                                                            .text_size(crate::ui::theme::ts(10.))
                                                                             .text_color(p.ink_3)
                                                                             .child(format!(
                                                                                 "({})",
@@ -12746,7 +12750,7 @@ impl MuApp {
                                                                 div()
                                                                     .min_w_0()
                                                                     .truncate()
-                                                                    .text_size(px(10.))
+                                                                    .text_size(crate::ui::theme::ts(10.))
                                                                     .text_color(if st.used_fallback {
                                                                         p.ink_3
                                                                     } else {
@@ -12760,7 +12764,7 @@ impl MuApp {
                                                             div()
                                                                 .min_w_0()
                                                                 .truncate()
-                                                                .text_size(px(9.5))
+                                                                .text_size(crate::ui::theme::ts(9.5))
                                                                 .text_color(p.ink_3)
                                                                 .child(format!("Fallback: {msg}")),
                                                         )
@@ -12772,7 +12776,7 @@ impl MuApp {
                                             .id("prov-upd-caveat")
                                             .min_w_0()
                                             .truncate()
-                                            .text_size(px(9.5))
+                                            .text_size(crate::ui::theme::ts(9.5))
                                             .text_color(p.ink_3)
                                             .tooltip(|window, cx| {
                                                 gpui_kit::component::tooltip::Tooltip::new(
@@ -12820,7 +12824,7 @@ impl MuApp {
                                                                 ))
                                                                 .flex_1()
                                                                 .min_w_0()
-                                                                .text_size(px(10.5))
+                                                                .text_size(crate::ui::theme::ts(10.5))
                                                                 .text_color(if installed {
                                                                     p.ink_2
                                                                 } else {
@@ -12914,7 +12918,7 @@ impl MuApp {
                                                                 ))
                                                                 .child(
                                                                     div()
-                                                                        .text_size(px(10.))
+                                                                        .text_size(crate::ui::theme::ts(10.))
                                                                         .text_color(if busy {
                                                                             p.signal
                                                                         } else {
@@ -12952,7 +12956,7 @@ impl MuApp {
                                                                 })
                                                                 .child(
                                                                     div()
-                                                                        .text_size(px(9.5))
+                                                                        .text_size(crate::ui::theme::ts(9.5))
                                                                         .text_color(p.ink_3)
                                                                         .child("Manual"),
                                                                 )
@@ -12969,7 +12973,7 @@ impl MuApp {
                                                 .pt_1()
                                                 .border_t_1()
                                                 .border_color(p.line)
-                                                .text_size(px(10.))
+                                                .text_size(crate::ui::theme::ts(10.))
                                                 .text_color(p.ink_3)
                                                 .tooltip(move |window, cx| {
                                                     gpui_kit::component::tooltip::Tooltip::new(
@@ -13006,7 +13010,7 @@ impl MuApp {
                                                 .id("prov-upd-app-note")
                                                 .flex_1()
                                                 .min_w_0()
-                                                .text_size(px(10.))
+                                                .text_size(crate::ui::theme::ts(10.))
                                                 .text_color(p.ink_3)
                                                 .truncate()
                                                 .tooltip(move |window, cx| {
@@ -13044,7 +13048,7 @@ impl MuApp {
                                                 }))
                                                 .child(
                                                     div()
-                                                        .text_size(px(10.))
+                                                        .text_size(crate::ui::theme::ts(10.))
                                                         .text_color(p.ink_2)
                                                         .child("Check App"),
                                                 ),
@@ -13085,7 +13089,7 @@ impl MuApp {
                                                     }))
                                                     .child(
                                                         div()
-                                                            .text_size(px(10.))
+                                                            .text_size(crate::ui::theme::ts(10.))
                                                             .text_color(p.ink_1)
                                                             .child("Open release page"),
                                                     ),
@@ -13111,7 +13115,7 @@ impl MuApp {
                         {
                             p.line
                         } else {
-                            transparent_of(p.line)
+                            crate::ui::palette::clear(p.line)
                         },
                     )
                     .flex()
@@ -13396,6 +13400,7 @@ impl MuApp {
                     crate::ui::layout::PaneSide::Sessions,
                     shadow_progress,
                 ))
+                .map(|d| crate::ui::theme::skin(d.children(crate::ui::theme::backdrop(crate::ui::theme::document::Place::Sidebar)), crate::ui::theme::tokens::Area::Sidebar))
                 .when(is_open, |d| {
                     d.occlude().on_mouse_down(MouseButton::Left, |_, _, cx| {
                         cx.stop_propagation();
@@ -13415,6 +13420,7 @@ impl MuApp {
         locked_column_margin_left: Option<f32>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let _area = crate::ui::theme::enter(crate::ui::theme::tokens::Area::Chat);
         let p = self.palette();
         let sess = self.active_session();
         let left_pad = self.main_content_left_pad(pane_plan);
@@ -13654,16 +13660,18 @@ impl MuApp {
                                             .when_some(locked_column_margin_left, |d, ml| {
                                                 d.ml(px(ml))
                                             })
-                                            .when(locked_column_w.is_none(), |d| {
-                                                d.w_full()
-                                                    .max_w(px(
-                                                        crate::ui::layout::MAIN_COLUMN_MAX_WIDTH_PX,
-                                                    ))
-                                                    .mx_auto()
-                                            })
+                                            .when(locked_column_w.is_none(), crate::ui::theme::column)
                                             .flex()
                                             .flex_col()
                                             .gap_6()
+                                            .when_some(
+                                                crate::ui::theme::number(crate::ui::theme::tokens::Area::Chat, crate::ui::theme::tokens::Role::Gap),
+                                                |d, v| d.gap(px(v)),
+                                            )
+                                            .when_some(
+                                                crate::ui::theme::number(crate::ui::theme::tokens::Area::Chat, crate::ui::theme::tokens::Role::PadX),
+                                                |d, v| d.px(px(v)),
+                                            )
                                     .when(window_start > 0, |d| {
                                         d.child(
                                             div()
@@ -13695,7 +13703,7 @@ impl MuApp {
                                                 )
                                                 .child(
                                                     div()
-                                                        .text_size(px(12.))
+                                                        .text_size(crate::ui::theme::ts(12.))
                                                         .text_color(p.ink_2)
                                                         .child(format!(
                                                             "Show earlier messages ({} hidden)",
@@ -13800,6 +13808,10 @@ impl MuApp {
                 badge,
                 ..
             } => {
+                let _area = crate::ui::theme::enter(crate::ui::theme::tokens::Area::UserMessage);
+                let own = self.palette();
+                let p = &own;
+                let chat = crate::ui::theme::chat_style::ChatStyle::now();
                 let can_edit = !self.is_running();
                 let can_revert = checkpoint.is_some() && can_edit;
                 let edit_id = prompt_id.clone();
@@ -13830,6 +13842,7 @@ impl MuApp {
                     .id(ElementId::Name(SharedString::from(format!("prompt-{}", idx))))
                     .relative()
                     .w_full()
+                    .when(chat.is_bubbles(), |d| d.flex().justify_end())
                     .when(idx > 0, |d| {
                         d.mt(px(metrics.transcript_prompt_top_margin()))
                     })
@@ -13857,7 +13870,9 @@ impl MuApp {
                             .border_color(p.line)
                             .flex()
                             .flex_col()
+                            .relative()
                             .gap(px(metrics.transcript_prompt_gap))
+                            .map(|d| crate::ui::theme::skin(chat.prompt(d, p, &self.appearance().code_font), crate::ui::theme::tokens::Area::UserMessage))
                             .child(
                                 div()
                                     .flex()
@@ -13869,16 +13884,19 @@ impl MuApp {
                                             .flex()
                                             .items_center()
                                             .gap_2()
+                                            .when(self.shows_avatars(), |d| {
+                                                d.child(self.avatar(div().text_size(crate::ui::theme::ts(11.)).font_semibold().child("Y"), p.ui.accent, p.ui.accent_fg))
+                                            })
                                             .child(
                                                 div()
-                                                    .text_size(px(11.5))
+                                                    .text_size(crate::ui::theme::ts(11.5))
                                                     .font_semibold()
                                                     .text_color(p.ink_2)
-                                                    .child("You"),
+                                                    .child(chat.you()),
                                             )
                                             .child(
                                                 div()
-                                                    .text_size(px(11.))
+                                                    .text_size(crate::ui::theme::ts(11.))
                                                     .text_color(p.ink_3)
                                                     .child(timestamp.format("%H:%M").to_string()),
                                             )
@@ -13894,7 +13912,7 @@ impl MuApp {
                                                         .py(px(1.))
                                                         .rounded(crate::ui::palette::corner(4.))
                                                         .bg(if is_accent { p.signal_soft } else { p.bg_2 })
-                                                        .text_size(px(10.5))
+                                                        .text_size(crate::ui::theme::ts(10.5))
                                                         .font_medium()
                                                         .text_color(if is_accent { p.signal_soft_fg } else { p.ink_2 })
                                                         .child(b),
@@ -13922,8 +13940,8 @@ impl MuApp {
                                                         .rounded(crate::ui::palette::corner(5.))
                                                         .cursor_pointer()
                                                         .hover(|s| s.bg(p.hover))
-                                                        .active(|s| s.opacity(0.76))
-                                                        .text_size(px(11.))
+                                                        .active(|s| crate::ui::theme::press(s, 0.76))
+                                                        .text_size(crate::ui::theme::ts(11.))
                                                         .text_color(p.ink_3)
                                                         .tooltip(|window, cx| {
                                                             gpui_kit::component::tooltip::Tooltip::new(
@@ -13960,7 +13978,7 @@ impl MuApp {
                                                         .gap_1()
                                                         .cursor_pointer()
                                                         .hover(|s| s.bg(p.hover))
-                                                        .active(|s| s.opacity(0.76))
+                                                        .active(|s| crate::ui::theme::press(s, 0.76))
                                                         .on_mouse_down(
                                                             MouseButton::Left,
                                                             cx.listener(move |this, _, _, cx| {
@@ -14007,7 +14025,7 @@ impl MuApp {
                                                         )
                                                         .child(
                                                             div()
-                                                                .text_size(px(11.))
+                                                                .text_size(crate::ui::theme::ts(11.))
                                                                 .text_color(if revert_armed {
                                                                     p.signal_soft_fg
                                                                 } else {
@@ -14051,7 +14069,11 @@ impl MuApp {
             FlightEntry::SystemNote { text, is_error } if !is_error && crate::media::parse_note(text).is_some() => {
                 self.render_media_note(idx, text, p, cx).unwrap_or_else(|| div().into_any_element())
             }
-            FlightEntry::SystemNote { text, is_error } => div()
+            FlightEntry::SystemNote { text, is_error } => {
+                let _area = crate::ui::theme::enter(crate::ui::theme::tokens::Area::Notices);
+                let own = self.palette();
+                let p = &own;
+                div()
                 .when(idx > 0 && turn_gap_delta != 0.0, |d| {
                     d.mt(px(turn_gap_delta))
                 })
@@ -14065,7 +14087,9 @@ impl MuApp {
                 .bg(p.bg_1)
                 .border_1()
                 .border_color(if *is_error { p.signal } else { p.line })
-                .text_size(px(12.))
+                .relative()
+                .map(|d| crate::ui::theme::notice(d, *is_error))
+                .text_size(crate::ui::theme::ts(12.))
                 .text_color(if *is_error { p.diff_del_fg } else { p.ink_2 })
                 .child(div().flex_1().min_w_0().child(text.clone()))
                 .when(
@@ -14074,7 +14098,8 @@ impl MuApp {
                         && chat_actions::is_retry_target(&self.active_session().entries, idx),
                     |d| d.child(self.render_retry_button(idx, p, cx)),
                 )
-                .into_any_element(),
+                .into_any_element()
+            }
             FlightEntry::AgentTurn {
                 id: turn_id,
                 role,
@@ -14098,6 +14123,11 @@ impl MuApp {
                 parsed_body_len,
                 ..
             } => {
+                let _area = crate::ui::theme::enter(crate::ui::theme::tokens::Area::AgentMessage);
+                let own = self.palette();
+                let p = &own;
+                let chat = crate::ui::theme::chat_style::ChatStyle::now();
+                let avatars = crate::ui::theme::flag(crate::ui::theme::tokens::Area::Chat, crate::ui::theme::tokens::Role::Avatars);
                 // A delegated worker's own bubble: no run clock, no fork, live status from its row.
                 let is_delegated = is_delegated_worker_id(turn_id);
                 let r_color = p.role_color(*kind);
@@ -14229,13 +14259,15 @@ impl MuApp {
                     }))
                     .flex()
                     .flex_col()
+                    .relative()
                     .gap(px(metrics.transcript_agent_gap))
+                    .map(|d| crate::ui::theme::skin(chat.answer(d, p, &self.appearance().code_font), crate::ui::theme::tokens::Area::AgentMessage))
                     .child(
                         div()
                             .w_full()
-                            .pb_1()
-                            .border_b_1()
-                            .border_color(if *streaming { p.signal_soft } else { p.line })
+                            .when(chat.has_rule(), |d| {
+                                d.pb_1().border_b_1().border_color(if *streaming { p.signal_soft } else { p.line })
+                            })
                             .flex()
                             .items_center()
                             .justify_between()
@@ -14246,10 +14278,14 @@ impl MuApp {
                                     .items_center()
                                     .flex_wrap()
                                     .gap_2()
-                                    .child(status_dot)
+                                    .when(avatars == Some(true), |d| {
+                                        let icon = self.render_provider_icon(model.provider, 12.);
+                                        d.child(self.avatar(div().child(icon), p.bg_3.into(), p.ink_1))
+                                    })
+                                    .when(avatars != Some(false), |d| d.child(status_dot))
                                     .child(
                                         div()
-                                            .text_size(px(12.5))
+                                            .text_size(crate::ui::theme::ts(12.5))
                                             .font_semibold()
                                             .text_color(if *streaming { p.signal_soft_fg } else { r_color })
                                             .child(title),
@@ -14259,18 +14295,18 @@ impl MuApp {
                                             .flex()
                                             .items_center()
                                             .gap_1p5()
-                                            .when(self.config.appearance.show_provider_logos, |d| {
+                                            .when(self.config.appearance.show_provider_logos && avatars.is_none(), |d| {
                                                 d.child(self.render_provider_icon(model.provider, 11.5))
                                             })
                                             .child(
                                                 div()
-                                                    .text_size(px(12.))
+                                                    .text_size(crate::ui::theme::ts(12.))
                                                     .text_color(p.ink_2)
                                                     .child(model.display_name.clone()),
                                             )
                                             .child(
                                                 div()
-                                                    .text_size(px(11.))
+                                                    .text_size(crate::ui::theme::ts(11.))
                                                     .text_color(p.ink_3)
                                                     .child(effort.label()),
                                             ),
@@ -14293,17 +14329,17 @@ impl MuApp {
                                                 )
                                                 .child(
                                                     div()
-                                                        .text_size(px(11.))
+                                                        .text_size(crate::ui::theme::ts(11.))
                                                         .font_medium()
                                                         .text_color(p.signal_soft_fg)
                                                         .child("Ultracode"),
                                                 ),
                                         )
                                     })
-                                    .child(div().text_size(px(11.)).text_color(p.line_strong).child("·"))
+                                    .child(div().text_size(crate::ui::theme::ts(11.)).text_color(p.line_strong).child("·"))
                                     .child(
                                         div()
-                                            .text_size(px(11.5))
+                                            .text_size(crate::ui::theme::ts(11.5))
                                             .text_color(if *streaming { p.signal_soft_fg } else { p.ink_3 })
                                             .child(header_duration),
                                     )
@@ -14315,7 +14351,7 @@ impl MuApp {
                                         };
                                         d.child(
                                             div()
-                                                .text_size(px(11.))
+                                                .text_size(crate::ui::theme::ts(11.))
                                                 .text_color(p.ink_3)
                                                 .child(label),
                                         )
@@ -14342,7 +14378,7 @@ impl MuApp {
                                                 .rounded(crate::ui::palette::corner(5.))
                                                 .cursor_pointer()
                                                 .hover(|s| s.bg(p.hover))
-                                                .active(|s| s.opacity(0.76))
+                                                .active(|s| crate::ui::theme::press(s, 0.76))
                                                 .on_mouse_down(
                                                     MouseButton::Left,
                                                     cx.listener(move |this, _, _, cx| {
@@ -14351,7 +14387,7 @@ impl MuApp {
                                                 )
                                                 .child(
                                                     div()
-                                                        .text_size(px(11.))
+                                                        .text_size(crate::ui::theme::ts(11.))
                                                         .text_color(p.ink_3)
                                                         .child("Fork"),
                                                 ),
@@ -14377,7 +14413,7 @@ impl MuApp {
                                                 .rounded(crate::ui::palette::corner(5.))
                                                 .cursor_pointer()
                                                 .hover(|s| s.bg(p.hover))
-                                                .active(|s| s.opacity(0.76))
+                                                .active(|s| crate::ui::theme::press(s, 0.76))
                                                 .on_mouse_down(
                                                     MouseButton::Left,
                                                     cx.listener(move |this, _, _, cx| {
@@ -14408,7 +14444,7 @@ impl MuApp {
                                                 )
                                                 .child(
                                                     div()
-                                                        .text_size(px(11.))
+                                                        .text_size(crate::ui::theme::ts(11.))
                                                         .text_color(p.ink_3)
                                                         .child("Copy"),
                                                 ),
@@ -14478,12 +14514,7 @@ impl MuApp {
                                             .bg(p.bg_1)
                                             .border_1()
                                             .border_color(p.line)
-                                            .text_size(px(12.))
-                                            .text_color(if thought_preview.is_empty() {
-                                                p.ink_3
-                                            } else {
-                                                p.ink_2
-                                            })
+                                            .map(|d| self.thought_box(d, thought_preview.is_empty()))
                                             .child(if thought_preview.is_empty() {
                                                 "Reasoning…".to_string()
                                             } else {
@@ -14556,7 +14587,7 @@ impl MuApp {
                                         })
                                         .child(
                                             div()
-                                                .text_size(px(12.))
+                                                .text_size(crate::ui::theme::ts(12.))
                                                 .text_color(p.ink_3)
                                                 .child(summary),
                                         )
@@ -14586,8 +14617,7 @@ impl MuApp {
                                                 .bg(p.bg_1)
                                                 .border_l_2()
                                                 .border_color(p.line_strong)
-                                                .text_size(px(12.))
-                                                .text_color(p.ink_2)
+                                                .map(|d| self.thought_box(d, false))
                                                 .child(thought_body),
                                         )
                                     })
@@ -14612,7 +14642,7 @@ impl MuApp {
                                 .flex()
                                 .items_center()
                                 .gap_1()
-                                .text_size(px(11.5))
+                                .text_size(crate::ui::theme::ts(11.5))
                                 .text_color(p.ink_2)
                                 .child(div().min_w_0().truncate().child(label))
                                 .child(div().flex_shrink_0().child("·"))
@@ -14623,7 +14653,7 @@ impl MuApp {
                         let motion = self.motion();
                         let fluid_active = crate::ui::fluid_composer::is_fluid_active(motion);
                         let fade = *streaming
-                            && self.config.appearance.animation_feel != AnimationFeel::Instant;
+                            && self.appearance().animation_feel != AnimationFeel::Instant;
                         let fluid_tv_motion =
                             crate::ui::fluid_composer::fluid_text_view_motion(*streaming, motion);
                         let handoff_opacity = self.fluid_composer.handoff_opacity_for(
@@ -14634,7 +14664,7 @@ impl MuApp {
                             motion,
                         );
                         let sid = active_sid;
-                        let code_font = self.config.appearance.code_font.as_str();
+                        let code_font = self.appearance().code_font.as_str();
                         let segments: std::borrow::Cow<'_, [MarkdownSegment]> =
                             if *parsed_body_len == body.len() {
                                 std::borrow::Cow::Borrowed(parsed_segments.as_slice())
@@ -14745,7 +14775,7 @@ impl MuApp {
                                             };
                                             div()
                                                 .w_full()
-                                                .text_size(px(14.))
+                                                .text_size(crate::ui::theme::ts(14.))
                                                 .text_color(p.ink_2)
                                                 .child(tv)
                                                 .into_any_element()
@@ -14796,7 +14826,7 @@ impl MuApp {
                                                             .gap_1p5()
                                                             .py(px(2.))
                                                             .cursor_pointer()
-                                                            .text_size(px(12.5))
+                                                            .text_size(crate::ui::theme::ts(12.5))
                                                             .text_color(p.ink_3)
                                                             .hover(|s| s.text_color(p.ink_2))
                                                             .on_mouse_down(
@@ -14843,7 +14873,7 @@ impl MuApp {
                                                                 .gap_1p5()
                                                                 .children(if tasks.is_empty() {
                                                                     vec![div()
-                                                                        .text_size(px(12.))
+                                                                        .text_size(crate::ui::theme::ts(12.))
                                                                         .text_color(p.ink_3)
                                                                         .child("Preparing delegated task…")
                                                                         .into_any_element()]
@@ -14857,14 +14887,14 @@ impl MuApp {
                                                                                 .gap_0p5()
                                                                                 .child(
                                                                                     div()
-                                                                                        .text_size(px(11.5))
+                                                                                        .text_size(crate::ui::theme::ts(11.5))
                                                                                         .font_medium()
                                                                                         .text_color(p.ink_2)
                                                                                         .child(role),
                                                                                 )
                                                                                 .child(
                                                                                     div()
-                                                                                        .text_size(px(12.))
+                                                                                        .text_size(crate::ui::theme::ts(12.))
                                                                                         .text_color(p.ink_3)
                                                                                         .child(task),
                                                                                 )
@@ -14952,6 +14982,23 @@ impl MuApp {
         }
     }
 
+    fn shows_avatars(&self) -> bool {
+        crate::ui::theme::flag(crate::ui::theme::tokens::Area::Chat, crate::ui::theme::tokens::Role::Avatars) == Some(true)
+    }
+
+    fn avatar(&self, inside: Div, fill: gpui_kit::Background, ink: gpui_kit::Rgba) -> Div {
+        inside.size(px(22.)).flex_shrink_0().rounded_full().bg(fill).text_color(ink).flex().items_center().justify_center()
+    }
+
+    /// What was thought, in the theme's own box and letters for it.
+    fn thought_box<E: gpui_kit::Styled + gpui_kit::ParentElement>(&self, el: E, empty: bool) -> E {
+        let _area = crate::ui::theme::enter(crate::ui::theme::tokens::Area::Thinking);
+        let p = self.palette();
+        crate::ui::theme::skin(el, crate::ui::theme::tokens::Area::Thinking)
+            .text_size(crate::ui::theme::ts(12.))
+            .text_color(if empty { p.ink_3 } else { p.ink_2 })
+    }
+
     fn render_thinking_wave(
         &self,
         idx: usize,
@@ -14960,6 +15007,7 @@ impl MuApp {
         expanded: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let _area = crate::ui::theme::enter(crate::ui::theme::tokens::Area::Thinking);
         let p = self.palette();
         let motion = self.motion();
         let fluid_active = crate::ui::fluid_composer::is_fluid_active(motion);
@@ -15016,11 +15064,11 @@ impl MuApp {
                     1.0,
                     0.0,
                 ),
-                div().text_size(px(12.)).text_color(p.ink_2).child(label),
+                div().text_size(crate::ui::theme::ts(12.)).text_color(p.ink_2).child(label),
             )
         } else {
             div()
-                .text_size(px(12.))
+                .text_size(crate::ui::theme::ts(12.))
                 .text_color(p.ink_2)
                 .child(label)
                 .into_any_element()
@@ -15034,6 +15082,8 @@ impl MuApp {
             .px_2()
             .py_1()
             .rounded(crate::ui::palette::corner(6.))
+            .relative()
+            .map(|d| crate::ui::theme::skin(d, crate::ui::theme::tokens::Area::Thinking))
             .flex()
             .items_center()
             .gap_2()
@@ -15055,7 +15105,7 @@ impl MuApp {
                     .bg(p.bg_2)
                     .border_1()
                     .border_color(p.line)
-                    .text_size(px(11.))
+                    .text_size(crate::ui::theme::ts(11.))
                     .text_color(p.ink_3)
                     .child(elapsed_label),
             )
@@ -15075,6 +15125,7 @@ impl MuApp {
     /// "Preparing…" line shown between submit and the first `StageStarted` (see
     /// `run_awaiting_first_stage`). Same animated dots as the thinking line, muted.
     fn render_preparing_row(&self) -> AnyElement {
+        let _area = crate::ui::theme::enter(crate::ui::theme::tokens::Area::Thinking);
         let p = self.palette();
         let ink = p.ink_3;
         let dots = div()
@@ -15101,7 +15152,7 @@ impl MuApp {
             .items_center()
             .gap_2()
             .child(dots)
-            .child(div().text_size(px(12.)).text_color(p.ink_3).child("Preparing…"))
+            .child(div().text_size(crate::ui::theme::ts(12.)).text_color(p.ink_3).child("Preparing…"))
             .into_any_element()
     }
 
@@ -15114,7 +15165,8 @@ impl MuApp {
         if workers.is_empty() {
             return None;
         }
-        let p = *p;
+        let _area = crate::ui::theme::enter(crate::ui::theme::tokens::Area::Workers);
+        let p = if crate::ui::theme::active() { self.palette() } else { *p };
         let apply_sid = self.active_session().id.clone();
         let apply_armed: Option<(String, String)> = self
             .confirm_apply_wt
@@ -15148,6 +15200,9 @@ impl MuApp {
                 .border_1()
                 .border_color(p.line_strong)
                 .overflow_hidden()
+                .relative()
+                .when_some(crate::ui::theme::number(crate::ui::theme::tokens::Area::Workers, crate::ui::theme::tokens::Role::Indent), |d, v| d.pl(px(v)))
+                .map(|d| crate::ui::theme::skin(d, crate::ui::theme::tokens::Area::Workers))
                 .flex()
                 .flex_col()
                 .child(
@@ -15160,7 +15215,7 @@ impl MuApp {
                                 .id("toggle-workers-hdr")
                                 .px_3()
                                 .py_2()
-                                .bg(p.bg_1)
+                                .bg(p.ui.header.unwrap_or(p.bg_1))
                                 .rounded_t(crate::ui::palette::corner(9.))
                                 .when(self.workers_expanded, |d| d.border_b_1().border_color(p.line))
                                 .when(!self.workers_expanded, |d| d.rounded_b(crate::ui::palette::corner(9.)))
@@ -15385,7 +15440,7 @@ impl MuApp {
                                                 .child(
                                                     div()
                                                         .min_w_0()
-                                                        .text_size(px(11.5))
+                                                        .text_size(crate::ui::theme::ts(11.5))
                                                         .font_medium()
                                                         .text_color(p.ink_1)
                                                         .truncate()
@@ -15414,7 +15469,7 @@ impl MuApp {
                                                                 .py(px(1.))
                                                                 .rounded(crate::ui::palette::corner(4.))
                                                                 .bg(p.diff_del_bg)
-                                                                .text_size(px(9.5))
+                                                                .text_size(crate::ui::theme::ts(9.5))
                                                                 .font_medium()
                                                                 .text_color(p.diff_del_fg)
                                                                 .cursor_pointer()
@@ -15450,7 +15505,7 @@ impl MuApp {
                                         })
                                         .child(
                                             div()
-                                                .text_size(px(10.5))
+                                                .text_size(crate::ui::theme::ts(10.5))
                                                 .text_color(p.ink_2)
                                                 .child(format!("{} {}", w.model_name, w.effort_label)),
                                         )
@@ -15468,7 +15523,7 @@ impl MuApp {
                                             };
                                             d.child(
                                                 div()
-                                                    .text_size(px(10.))
+                                                    .text_size(crate::ui::theme::ts(10.))
                                                     .text_color(p.ink_3)
                                                     .child(stat),
                                             )
@@ -15486,7 +15541,8 @@ impl MuApp {
                                             .px(px(9.))
                                             .py(px(4.))
                                             .rounded(crate::ui::palette::corner(5.))
-                                            .bg(p.signal)
+                                            .bg(p.ui.accent)
+                                            .map(crate::ui::theme::button)
                                             .border_1()
                                             .border_color(p.signal)
                                             .flex()
@@ -15495,12 +15551,12 @@ impl MuApp {
                                             .gap_1p5()
                                             .cursor_pointer()
                                             .hover(|s| s.opacity(0.9))
-                                            .active(|s| s.opacity(0.76))
+                                            .active(|s| crate::ui::theme::press(s, 0.76))
                                             .child(
                                                 div()
-                                                    .text_size(px(11.))
+                                                    .text_size(crate::ui::theme::ts(11.))
                                                     .font_medium()
-                                                    .text_color(p.signal_fg)
+                                                    .text_color(p.ui.accent_fg)
                                                     .child("Confirm?"),
                                             )
                                     } else {
@@ -15551,7 +15607,7 @@ impl MuApp {
                                 .child(
                                     div()
                                         .w_full()
-                                        .text_size(px(11.))
+                                        .text_size(crate::ui::theme::ts(11.))
                                         .text_color(p.ink_3)
                                         .truncate()
                                         .child(preview_line),
@@ -15560,7 +15616,7 @@ impl MuApp {
                                     d.child(
                                         div()
                                             .w_full()
-                                            .text_size(px(10.))
+                                            .text_size(crate::ui::theme::ts(10.))
                                             .text_color(p.ink_3)
                                             .truncate()
                                             .child(line),
@@ -15583,7 +15639,7 @@ impl MuApp {
                                                 .when(!recent_actions.is_empty(), |s| {
                                                     s.child(
                                                         div()
-                                                            .text_size(px(10.))
+                                                            .text_size(crate::ui::theme::ts(10.))
                                                             .font_medium()
                                                             .text_color(p.ink_2)
                                                             .child("Recent"),
@@ -15591,7 +15647,7 @@ impl MuApp {
                                                     .children(recent_actions.iter().map(|a| {
                                                         div()
                                                             .w_full()
-                                                            .text_size(px(10.5))
+                                                            .text_size(crate::ui::theme::ts(10.5))
                                                             .text_color(if a.ok {
                                                                 p.ink_3
                                                             } else {
@@ -15605,7 +15661,7 @@ impl MuApp {
                                                     s.child(
                                                         div()
                                                             .mt_1()
-                                                            .text_size(px(10.))
+                                                            .text_size(crate::ui::theme::ts(10.))
                                                             .font_medium()
                                                             .text_color(p.ink_2)
                                                             .child("Slowest"),
@@ -15613,7 +15669,7 @@ impl MuApp {
                                                     .children(slowest_actions.iter().map(|a| {
                                                         div()
                                                             .w_full()
-                                                            .text_size(px(10.5))
+                                                            .text_size(crate::ui::theme::ts(10.5))
                                                             .text_color(if a.ok {
                                                                 p.ink_3
                                                             } else {
@@ -15635,7 +15691,7 @@ impl MuApp {
                                             .bg(p.bg_1)
                                             .border_1()
                                             .border_color(p.line)
-                                            .text_size(px(11.5))
+                                            .text_size(crate::ui::theme::ts(11.5))
                                             .text_color(p.ink_2)
                                             .child(
                                                 w.full_output
@@ -15659,6 +15715,10 @@ impl MuApp {
         p: &OledPalette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let _area = crate::ui::theme::enter(crate::ui::theme::tokens::Area::Tools);
+        let own = self.palette();
+        let p = if crate::ui::theme::active() { &own } else { p };
+        let indent = crate::ui::theme::number(crate::ui::theme::tokens::Area::Tools, crate::ui::theme::tokens::Role::Indent).unwrap_or(0.);
         let tid = tool.id.clone();
         let motion = self.motion();
         let fluid_active = crate::ui::fluid_composer::is_fluid_active(motion);
@@ -15670,9 +15730,13 @@ impl MuApp {
                 .border_1()
                 .border_color(p.line)
                 .overflow_hidden()
+                .relative()
+                .ml(px(indent))
+                .map(|d| crate::ui::theme::skin(d, crate::ui::theme::tokens::Area::Tools))
                 .child(
                     div()
                         .id(ElementId::Name(SharedString::from(format!("tool-{}", tool.id))))
+                        .when_some(p.ui.header, |d, c| d.bg(c))
                         .px_3()
                         .py_1p5()
                         .flex()
@@ -15680,7 +15744,7 @@ impl MuApp {
                         .justify_between()
                         .cursor_pointer()
                         .hover(|s| s.bg(p.hover))
-                        .active(|s| s.opacity(0.82))
+                        .active(|s| crate::ui::theme::press(s, 0.82))
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(move |this, _, _, cx| {
@@ -15702,7 +15766,7 @@ impl MuApp {
                                         .size(px(11.))
                                         .text_color(p.ink_3),
                                 )
-                                .child(div().text_size(px(11.5)).text_color(p.ink_3).child(tool.verb.clone()))
+                                .child(div().text_size(crate::ui::theme::ts(11.5)).text_color(p.ink_3).child(tool.verb.clone()))
                                 .child(self.render_tool_target(&tool.target, p, cx)),
                         )
                         .when(tool.added > 0 || tool.removed > 0, |d| {
@@ -15711,7 +15775,7 @@ impl MuApp {
                                     .flex()
                                     .items_center()
                                     .gap_1p5()
-                                    .text_size(px(11.))
+                                    .text_size(crate::ui::theme::ts(11.))
                                     .child(
                                         div()
                                             .text_color(p.diff_add_fg)
@@ -15768,7 +15832,7 @@ impl MuApp {
                 .child(status_icon)
                 .child(
                     div()
-                        .text_size(px(10.))
+                        .text_size(crate::ui::theme::ts(10.))
                         .font_medium()
                         .text_color(vis.badge_fg)
                         .child(status.label()),
@@ -15804,9 +15868,12 @@ impl MuApp {
             .border_1()
             .border_color(vis.border_color)
             .overflow_hidden()
+            .ml(px(indent))
+            .map(|d| crate::ui::theme::skin(d, crate::ui::theme::tokens::Area::Tools))
             .child(
                 div()
                     .id(ElementId::Name(SharedString::from(format!("tool-{}", tool.id))))
+                    .when_some(p.ui.header, |d, c| d.bg(c))
                     .px_3()
                     .py_1p5()
                     .flex()
@@ -15815,7 +15882,7 @@ impl MuApp {
                     .gap_2()
                     .cursor_pointer()
                     .hover(|s| s.bg(p.hover))
-                    .active(|s| s.opacity(0.82))
+                    .active(|s| crate::ui::theme::press(s, 0.82))
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |this, _, _, cx| {
@@ -15836,7 +15903,7 @@ impl MuApp {
                                         gpui_kit::radians(vis.chevron_angle_rad),
                                     )),
                             )
-                            .child(div().text_size(px(11.5)).text_color(p.ink_3).child(tool.verb.clone()))
+                            .child(div().text_size(crate::ui::theme::ts(11.5)).text_color(p.ink_3).child(tool.verb.clone()))
                             .child(self.render_tool_target(&tool.target, p, cx)),
                     )
                     .child(
@@ -15852,7 +15919,7 @@ impl MuApp {
                                         .flex()
                                         .items_center()
                                         .gap_1p5()
-                                        .text_size(px(11.))
+                                        .text_size(crate::ui::theme::ts(11.))
                                         .child(
                                             div()
                                                 .text_color(p.diff_add_fg)
@@ -16002,14 +16069,6 @@ impl MuApp {
             SlideDirection::UpFromBelow,
             || None,
         );
-        let theme_studio_vis = self.theme_studio_overlay.sync(
-            self.theme_studio.open,
-            now,
-            motion,
-            OverlayKind::Dialog,
-            SlideDirection::UpFromBelow,
-            || None,
-        );
 
         // 5. In-app transient notice & real panel loading states
         let notice_vis = self
@@ -16035,7 +16094,6 @@ impl MuApp {
             || shortcuts_vis.animating
             || map_vis.animating
             || bots_vis.animating
-            || theme_studio_vis.animating
             || notice_vis.animating
             || files_load_vis.animating
             || live_view_load_vis.animating
@@ -16075,7 +16133,7 @@ impl MuApp {
                 .px(px(5.))
                 .rounded(crate::ui::palette::corner(4.))
                 .cursor_pointer()
-                .text_size(px(11.))
+                .text_size(crate::ui::theme::ts(11.))
                 .text_color(p.signal_soft_fg)
                 .hover(|s| s.opacity(0.75))
                 .on_mouse_down(MouseButton::Left, |_, window, _| {
@@ -16095,7 +16153,7 @@ impl MuApp {
             .gap_1p5()
             .child(
                 div()
-                    .text_size(px(11.))
+                    .text_size(crate::ui::theme::ts(11.))
                     .font_medium()
                     .text_color(p.signal_soft_fg)
                     .child(if had_attachments {
@@ -16161,6 +16219,7 @@ impl MuApp {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Div {
+        let _area = crate::ui::theme::enter(crate::ui::theme::tokens::Area::Composer);
         let p = self.palette();
         let edit_target = self.active_edit_target();
         let sess = self.active_session();
@@ -16206,16 +16265,12 @@ impl MuApp {
             .pr(right_pad)
             .pb_3p5()
             .pt_1()
-            .bg(p.bg_0)
+            .bg(if crate::ui::theme::active() { crate::ui::palette::clear(p.bg_0) } else { p.bg_0 })
             .child(
                 div()
                     .when_some(locked_column_w, |d, w| d.w(px(w)).flex_shrink_0())
                     .when_some(locked_column_margin_left, |d, ml| d.ml(px(ml)))
-                    .when(locked_column_w.is_none(), |d| {
-                        d.w_full()
-                            .max_w(px(crate::ui::layout::MAIN_COLUMN_MAX_WIDTH_PX))
-                            .mx_auto()
-                    })
+                    .when(locked_column_w.is_none(), crate::ui::theme::column)
                     .relative()
                     .flex()
                     .flex_col()
@@ -16241,7 +16296,7 @@ impl MuApp {
                                 .gap_2()
                                 .child(
                                     div()
-                                        .text_size(px(12.))
+                                        .text_size(crate::ui::theme::ts(12.))
                                         .text_color(p.ink_2)
                                         .child("Plan ready (read-only). Ready to implement?"),
                                 )
@@ -16255,10 +16310,11 @@ impl MuApp {
                                         .px(px(10.))
                                         .py(px(4.))
                                         .rounded(crate::ui::palette::corner(6.))
-                                        .bg(p.signal)
+                                        .bg(p.ui.accent)
+                                        .map(crate::ui::theme::button)
                                         .cursor_pointer()
                                         .hover(|s| s.opacity(0.9))
-                                        .active(|s| s.opacity(0.76))
+                                        .active(|s| crate::ui::theme::press(s, 0.76))
                                         .on_mouse_down(MouseButton::Left, |_, window, _| {
                                             window.prevent_default();
                                         })
@@ -16270,9 +16326,9 @@ impl MuApp {
                                         }))
                                         .child(
                                             div()
-                                                .text_size(px(11.5))
+                                                .text_size(crate::ui::theme::ts(11.5))
                                                 .font_medium()
-                                                .text_color(p.signal_fg)
+                                                .text_color(p.ui.accent_fg)
                                                 .child("Execute Plan"),
                                         ),
                                 ),
@@ -16327,7 +16383,7 @@ impl MuApp {
                                         .child(
                                             div()
                                                 .min_w_0()
-                                                .text_size(px(11.5))
+                                                .text_size(crate::ui::theme::ts(11.5))
                                                 .text_color(p.ink_2)
                                                 .truncate()
                                                 .child(preview_short),
@@ -16353,7 +16409,7 @@ impl MuApp {
                                                 .gap_1()
                                                 .cursor_pointer()
                                                 .hover(|s| s.bg(p.hover))
-                                                .active(|s| s.opacity(0.76))
+                                                .active(|s| crate::ui::theme::press(s, 0.76))
                                                 .focus_visible(|s| s.border_1().border_color(p.signal))
                                                 .on_mouse_down(MouseButton::Left, |_, _, cx| {
                                                     cx.stop_propagation();
@@ -16378,7 +16434,7 @@ impl MuApp {
                                                 )
                                                 .child(
                                                     div()
-                                                        .text_size(px(11.5))
+                                                        .text_size(crate::ui::theme::ts(11.5))
                                                         .font_medium()
                                                         .text_color(p.ink_1)
                                                         .child("Copy"),
@@ -16390,13 +16446,14 @@ impl MuApp {
                                                 .px(px(9.))
                                                 .py(px(3.))
                                                 .rounded(crate::ui::palette::corner(5.))
-                                                .bg(p.signal)
+                                                .bg(p.ui.accent)
+                                                .map(crate::ui::theme::button)
                                                 .flex()
                                                 .items_center()
                                                 .gap_1()
                                                 .cursor_pointer()
                                                 .hover(|s| s.opacity(0.9))
-                                                .active(|s| s.opacity(0.76))
+                                                .active(|s| crate::ui::theme::press(s, 0.76))
                                                 .focus_visible(|s| s.border_1().border_color(p.ink_1))
                                                 .on_mouse_down(MouseButton::Left, |_, _, cx| {
                                                     cx.stop_propagation();
@@ -16417,13 +16474,13 @@ impl MuApp {
                                                     svg()
                                                         .path("icons/reply.svg")
                                                         .size(px(11.5))
-                                                        .text_color(p.signal_fg),
+                                                        .text_color(p.ui.accent_fg),
                                                 )
                                                 .child(
                                                     div()
-                                                        .text_size(px(11.5))
+                                                        .text_size(crate::ui::theme::ts(11.5))
                                                         .font_medium()
-                                                        .text_color(p.signal_fg)
+                                                        .text_color(p.ui.accent_fg)
                                                         .child("Reply"),
                                                 ),
                                         ),
@@ -16477,6 +16534,9 @@ impl MuApp {
                                         }])
                                     })
                                     .overflow_hidden()
+                                    .relative()
+                                    .map(|d| crate::ui::theme::skin(d, crate::ui::theme::tokens::Area::Composer))
+                                    .when(composer_focused && crate::ui::theme::active(), |d| d.border_color(p.ui.focus))
                                     .drag_over::<gpui_kit::ExternalPaths>({
                                         let drop_border = p.signal;
                                         move |s, _, _, _| s.border_color(drop_border)
@@ -16523,7 +16583,7 @@ impl MuApp {
                                                     )
                                                     .child(
                                                         div()
-                                                            .text_size(px(11.))
+                                                            .text_size(crate::ui::theme::ts(11.))
                                                             .font_medium()
                                                             .text_color(p.signal_soft_fg)
                                                             .child(label),
@@ -16537,7 +16597,7 @@ impl MuApp {
                                                         )
                                                             .px(px(3.))
                                                             .cursor_pointer()
-                                                            .text_size(px(11.))
+                                                            .text_size(crate::ui::theme::ts(11.))
                                                             .text_color(p.signal_soft_fg)
                                                             .hover(|s| s.opacity(0.75))
                                                             .tooltip(|window, cx| {
@@ -16584,7 +16644,7 @@ impl MuApp {
                                                     })
                                                     .child(
                                                         div()
-                                                            .text_size(px(11.))
+                                                            .text_size(crate::ui::theme::ts(11.))
                                                             .text_color(p.ink_1)
                                                             .child(staged.name.clone()),
                                                     )
@@ -16599,7 +16659,7 @@ impl MuApp {
                                                         )
                                                             .px(px(3.))
                                                             .cursor_pointer()
-                                                            .text_size(px(11.))
+                                                            .text_size(crate::ui::theme::ts(11.))
                                                             .text_color(p.ink_3)
                                                             .rounded(crate::ui::palette::corner(4.)).hover(|s| s.bg(p.hover))
                                                             .tooltip(|window, cx| {
@@ -16649,7 +16709,7 @@ impl MuApp {
                                                     )
                                                     .child(
                                                         div()
-                                                            .text_size(px(11.))
+                                                            .text_size(crate::ui::theme::ts(11.))
                                                             .text_color(p.ink_1)
                                                             .child(fname),
                                                     )
@@ -16664,7 +16724,7 @@ impl MuApp {
                                                         )
                                                             .px(px(3.))
                                                             .cursor_pointer()
-                                                            .text_size(px(11.))
+                                                            .text_size(crate::ui::theme::ts(11.))
                                                             .text_color(p.ink_3)
                                                             .rounded(crate::ui::palette::corner(4.)).hover(|s| s.bg(p.hover))
                                                             .tooltip(|window, cx| {
@@ -16696,8 +16756,7 @@ impl MuApp {
                                     self.suggestions.is_open(),
                                     self.palette_open
                                         || self.settings_open
-                                        || self.theme_studio.open
-                                        || self.new_session_modal_open
+                                                                    || self.new_session_modal_open
                                         || self.review.is_open()
                                         || self.selected_node_id.is_some(),
                                 );
@@ -16723,14 +16782,14 @@ impl MuApp {
                                         .into_any_element()
                                 } else {
                                     let paste_entity = cx.entity().clone();
-                                    let textarea = Textarea::new(&self.composer_input)
+                                    let textarea = crate::ui::theme::composer_text(Textarea::new(&self.composer_input)
                                         .appearance(false)
                                         .bordered(false)
                                         .on_paste(move |clipboard, _window, cx| {
                                             paste_entity.update(cx, |this, cx| {
                                                 this.handle_clipboard_item_paste(clipboard, cx)
                                             })
-                                        });
+                                        }));
                                     // Outer animated clip container: height-clamped and bottom-anchored
                                     // so only the composer's top edge glides while text stays laid out
                                     // at its final height above the toolbar without jitter.
@@ -16772,7 +16831,7 @@ impl MuApp {
                                                 .child(
                                                     div().w_full().flex_shrink_0().child(
                                                         gpui_kit::deferred(
-                                                            div().w_full().occlude().font_features(crate::ui::numbered_list::even_digits()).child(textarea),
+                                                            div().w_full().occlude().text_color(p.ink_1).font_features(crate::ui::numbered_list::even_digits()).child(textarea),
                                                         )
                                                         .with_priority(2)
                                                         .into_any_element(),
@@ -16842,7 +16901,7 @@ impl MuApp {
                                             .justify_center()
                                             .cursor_pointer()
                                             .hover(|s| s.bg(p.hover))
-                                            .active(|s| s.opacity(0.76))
+                                            .active(|s| crate::ui::theme::press(s, 0.76))
                                             .tooltip(|window, cx| {
                                                 gpui_kit::component::tooltip::Tooltip::new(
                                                     "Add pipeline stage",
@@ -17197,7 +17256,7 @@ impl MuApp {
                                                         .justify_center()
                                                         .cursor_pointer()
                                                         .hover(|s| s.bg(p.hover))
-                                                        .active(|s| s.opacity(0.76))
+                                                        .active(|s| crate::ui::theme::press(s, 0.76))
                                                         .tooltip(move |window, cx| {
                                                             gpui_kit::component::tooltip::Tooltip::new(
                                                                 if steer_mode {
@@ -17270,12 +17329,13 @@ impl MuApp {
                                                     .h(px(28.))
                                                     .rounded(px(morph.corner_radius_px))
                                                     .bg(morph.bg_color)
+                                                    .map(|d| crate::ui::theme::send_button(d, morph.show_stop_icon, self.fluid_composer.last_ready_t()))
                                                     .flex()
                                                     .items_center()
                                                     .justify_center()
                                                     .cursor_pointer()
                                                     .hover(|s| s.opacity(0.9))
-                                                    .active(|s| s.opacity(0.76))
+                                                    .active(|s| crate::ui::theme::press(s, 0.76))
                                                     .tooltip(|window, cx| {
                                                         gpui_kit::component::tooltip::Tooltip::new(
                                                             "Stop current run",
@@ -17308,13 +17368,14 @@ impl MuApp {
                                                     .h(px(28.))
                                                     .px(px(11.))
                                                     .rounded_full()
-                                                    .bg(p.signal)
+                                                    .bg(p.ui.accent)
+                                                    .map(crate::ui::theme::button)
                                                     .flex()
                                                     .items_center()
                                                     .gap_1p5()
                                                     .cursor_pointer()
                                                     .hover(|s| s.opacity(0.9))
-                                                    .active(|s| s.opacity(0.76))
+                                                    .active(|s| crate::ui::theme::press(s, 0.76))
                                                     .tooltip(|window, cx| {
                                                         gpui_kit::component::tooltip::Tooltip::new(
                                                             "Continue stopped run",
@@ -17334,13 +17395,13 @@ impl MuApp {
                                                         svg()
                                                             .path("icons/play.svg")
                                                             .size(px(10.5))
-                                                            .text_color(p.signal_fg),
+                                                            .text_color(p.ui.accent_fg),
                                                     )
                                                     .child(
                                                         div()
                                                             .text_size(self.fs(12.))
                                                             .font_medium()
-                                                            .text_color(p.signal_fg)
+                                                            .text_color(p.ui.accent_fg)
                                                             .child("Continue"),
                                                     )
                                                     .into_any_element()
@@ -17357,12 +17418,13 @@ impl MuApp {
                                                     .h(px(28.))
                                                     .rounded(px(morph.corner_radius_px))
                                                     .bg(morph.bg_color)
+                                                    .map(|d| crate::ui::theme::send_button(d, morph.show_stop_icon, self.fluid_composer.last_ready_t()))
                                                     .flex()
                                                     .items_center()
                                                     .justify_center()
                                                     .cursor_pointer()
                                                     .hover(|s| s.opacity(0.9))
-                                                    .active(|s| s.opacity(0.76))
+                                                    .active(|s| crate::ui::theme::press(s, 0.76))
                                                     .tooltip(|window, cx| {
                                                         gpui_kit::component::tooltip::Tooltip::new(
                                                             "Send message (Enter)",
@@ -17452,6 +17514,7 @@ impl MuApp {
     }
 
     fn render_question_card(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let _area = crate::ui::theme::enter(crate::ui::theme::tokens::Area::Questions);
         let sid = self.active_session().id.clone();
         let pq = self.pending_questions.get(&sid)?;
         let total = pq.items.len();
@@ -17482,6 +17545,8 @@ impl MuApp {
                 .bg(p.bg_1)
                 .border_1()
                 .border_color(p.signal)
+                .relative()
+                .map(|d| crate::ui::theme::skin(d, crate::ui::theme::tokens::Area::Questions))
                 .flex()
                 .flex_col()
                 .gap_2p5()
@@ -17506,7 +17571,7 @@ impl MuApp {
                                 )
                                 .child(
                                     div()
-                                        .text_size(px(10.5))
+                                        .text_size(crate::ui::theme::ts(10.5))
                                         .font_medium()
                                         .text_color(p.signal_soft_fg)
                                         .child(if multi {
@@ -17522,7 +17587,7 @@ impl MuApp {
                                             .py(px(1.))
                                             .rounded(crate::ui::palette::corner(4.))
                                             .bg(p.bg_2)
-                                            .text_size(px(10.5))
+                                            .text_size(crate::ui::theme::ts(10.5))
                                             .font_medium()
                                             .text_color(p.ink_2)
                                             .child(header),
@@ -17554,7 +17619,7 @@ impl MuApp {
                                                     } else {
                                                         p.line
                                                     })
-                                                    .text_size(px(10.))
+                                                    .text_size(crate::ui::theme::ts(10.))
                                                     .text_color(if active {
                                                         p.signal_soft_fg
                                                     } else {
@@ -17611,7 +17676,7 @@ impl MuApp {
                                 .bg(p.bg_0)
                                 .border_1()
                                 .border_color(p.line)
-                                .text_size(px(11.))
+                                .text_size(crate::ui::theme::ts(11.))
                                 .text_color(p.ink_3)
                                 .cursor_pointer()
                                 .hover(|s| s.bg(p.hover).text_color(p.ink_1))
@@ -17632,6 +17697,7 @@ impl MuApp {
                         .text_color(p.ink_1)
                         .child(q_text),
                 )
+                .when(!item.pictures.is_empty(), |d| d.child(self.render_question_pictures(&item.pictures, &opts, &p, cx)))
                 // Clickable numbered options
                 .when(!opts.is_empty(), |d| {
                     d.child(
@@ -17639,6 +17705,10 @@ impl MuApp {
                             .flex()
                             .flex_col()
                             .gap_1p5()
+                            .when_some(
+                                crate::ui::theme::number(crate::ui::theme::tokens::Area::Questions, crate::ui::theme::tokens::Role::Gap),
+                                |d, v| d.gap(px(v)),
+                            )
                             .children(opts.into_iter().enumerate().map(|(oi, opt_lbl)| {
                                 let is_sel = selected.contains(&oi);
                                 let desc = descriptions.get(oi).cloned().unwrap_or_default();
@@ -17650,7 +17720,7 @@ impl MuApp {
                                     .px_3()
                                     .py(px(7.))
                                     .rounded(crate::ui::palette::corner(7.))
-                                    .bg(if is_sel { p.signal_soft } else { p.bg_0 })
+                                    .bg(if is_sel { p.ui.selected.unwrap_or(p.signal_soft) } else { p.bg_0 })
                                     .border_1()
                                     .border_color(if is_sel { p.signal } else { p.line })
                                     .flex()
@@ -17688,7 +17758,7 @@ impl MuApp {
                                     )
                                     .child(
                                         div()
-                                            .text_size(px(11.))
+                                            .text_size(crate::ui::theme::ts(11.))
                                             .line_height(px(17.))
                                             .text_color(p.ink_3)
                                             .child(format!("{}.", oi + 1)),
@@ -17721,7 +17791,7 @@ impl MuApp {
                                                         d.child(
                                                             div()
                                                                 .flex_shrink_0()
-                                                                .text_size(px(10.5))
+                                                                .text_size(crate::ui::theme::ts(10.5))
                                                                 .text_color(p.ink_3)
                                                                 .child("Recommended"),
                                                         )
@@ -17769,7 +17839,8 @@ impl MuApp {
                                 .px(px(12.))
                                 .py(px(5.5))
                                 .rounded(crate::ui::palette::corner(6.))
-                                .bg(if has_selection { p.signal } else { p.bg_3 })
+                                .bg(if has_selection { p.ui.accent } else { p.ui.disabled.unwrap_or(p.bg_3).into() })
+                                .map(crate::ui::theme::button)
                                 .cursor_pointer()
                                 .hover(|s| s.opacity(0.9))
                                 .on_mouse_down(
@@ -17780,10 +17851,10 @@ impl MuApp {
                                 )
                                 .child(
                                     div()
-                                        .text_size(px(11.5))
+                                        .text_size(crate::ui::theme::ts(11.5))
                                         .font_medium()
                                         .text_color(if has_selection {
-                                            p.signal_fg
+                                            p.ui.accent_fg
                                         } else {
                                             p.ink_2
                                         })
@@ -18004,6 +18075,7 @@ impl MuApp {
         labelled: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let _area = crate::ui::theme::enter(crate::ui::theme::tokens::Area::Workers);
         let p = self.palette();
         let sess = self.active_session();
         let is_selected = self.selected_node_id.as_deref() == Some(node.id.as_str());
@@ -18125,7 +18197,7 @@ impl MuApp {
                         .gap_1()
                         .cursor_pointer()
                         .hover(|s| s.bg(p.hover))
-                        .active(|s| s.opacity(0.78))
+                        .active(|s| crate::ui::theme::press(s, 0.78))
                         .tooltip(move |window, cx| {
                             gpui_kit::component::tooltip::Tooltip::new(logo_tooltip.clone())
                                 .build(window, cx)
@@ -18191,7 +18263,7 @@ impl MuApp {
                     .gap_1p5()
                     .cursor_pointer()
                     .hover(|s| s.bg(p.hover))
-                    .active(|s| s.opacity(0.78))
+                    .active(|s| crate::ui::theme::press(s, 0.78))
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |this, _, window, cx| {
@@ -18258,8 +18330,9 @@ impl MuApp {
                             div()
                                 .px(px(4.5))
                                 .rounded(crate::ui::palette::corner(4.))
-                                .bg(p.signal)
-                                .text_size(px(9.5))
+                                .bg(p.ui.accent)
+                                .map(crate::ui::theme::button)
+                                .text_size(crate::ui::theme::ts(9.5))
                                 .font_medium()
                                 .text_color(p.signal_fg)
                                 .child(if active_worker_count == 1 {
@@ -18276,7 +18349,7 @@ impl MuApp {
                                     .px(px(4.))
                                     .rounded(crate::ui::palette::corner(4.))
                                     .bg(p.bg_3)
-                                    .text_size(px(10.))
+                                    .text_size(crate::ui::theme::ts(10.))
                                     .text_color(p.ink_2)
                                     .child(badge),
                             )
@@ -18287,6 +18360,7 @@ impl MuApp {
     }
 
     fn render_diff_drawer(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let _area = crate::ui::theme::enter(crate::ui::theme::tokens::Area::Review);
         let p = self.palette();
         let slide = self.layout.last_pane_slides.map(|s| s.diff).unwrap_or_else(|| {
             let open_w = self.side_drawer_width_for_render(
@@ -18315,6 +18389,8 @@ impl MuApp {
             .when(self.diff_open || slide.animating, |d| {
                 d.border_l_1().border_color(p.line)
             })
+            .relative()
+            .map(|d| crate::ui::theme::skin(d, crate::ui::theme::tokens::Area::Review))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _, _, cx| {
@@ -18333,7 +18409,7 @@ impl MuApp {
                     .gap_2()
                     .child(
                         div()
-                            .text_size(px(12.))
+                            .text_size(crate::ui::theme::ts(12.))
                             .font_medium()
                             .text_color(p.ink_1)
                             .child("Worktree Diff"),
@@ -18366,7 +18442,7 @@ impl MuApp {
                                     )
                                     .child(
                                         div()
-                                            .text_size(px(11.))
+                                            .text_size(crate::ui::theme::ts(11.))
                                             .text_color(p.ink_2)
                                             .child(self.active_session().branch.clone()),
                                     ),
@@ -18390,7 +18466,7 @@ impl MuApp {
                                     )
                                     .child(
                                         div()
-                                            .text_size(px(11.))
+                                            .text_size(crate::ui::theme::ts(11.))
                                             .font_medium()
                                             .text_color(p.ink_1)
                                             .child("Changes"),
@@ -18413,7 +18489,7 @@ impl MuApp {
                                     )
                                     .child(
                                         div()
-                                            .text_size(px(11.))
+                                            .text_size(crate::ui::theme::ts(11.))
                                             .font_medium()
                                             .text_color(p.signal_soft_fg)
                                             .child("AI review"),
@@ -18434,7 +18510,7 @@ impl MuApp {
                                         cx.listener(|this, _, _, cx| this.refresh_diff(cx)),
                                     )
                                     .child(
-                                        div().text_size(px(11.)).text_color(p.ink_2).child("Refresh"),
+                                        div().text_size(crate::ui::theme::ts(11.)).text_color(p.ink_2).child("Refresh"),
                                     ),
                             ),
                     ),
@@ -18461,7 +18537,7 @@ impl MuApp {
                                         .px(px(8.))
                                         .py(px(4.))
                                         .rounded(crate::ui::palette::corner(5.))
-                                        .bg(p.ink_1)
+                                        .map(|d| crate::ui::theme::button(crate::ui::palette::main_fill(d, p)))
                                         .cursor_pointer()
                                         .on_mouse_down(
                                             MouseButton::Left,
@@ -18482,9 +18558,9 @@ impl MuApp {
                                         )
                                         .child(
                                             div()
-                                                .text_size(px(11.))
+                                                .text_size(crate::ui::theme::ts(11.))
                                                 .font_medium()
-                                                .text_color(p.bg_0)
+                                                .text_color(if p.ui.main.is_some() { p.ui.accent_fg } else { p.ui.base })
                                                 .child("+ Create"),
                                         ),
                                 ),
@@ -18522,7 +18598,7 @@ impl MuApp {
                                             )
                                             .child(
                                                 div()
-                                                    .text_size(px(11.))
+                                                    .text_size(crate::ui::theme::ts(11.))
                                                     .text_color(if is_cur { p.signal } else { p.ink_2 })
                                                     .child(br.clone()),
                                             )
@@ -18542,6 +18618,7 @@ impl MuApp {
                     .bg(p.bg_1)
                     .border_t_1()
                     .border_color(p.line)
+                    .when_some(crate::ui::theme::inner_corner(crate::ui::theme::tokens::Area::Review, 0.), |d, r| d.rounded_b(r))
                     .flex()
                     .flex_col()
                     .gap_2()
@@ -18557,7 +18634,7 @@ impl MuApp {
                                     .flex_1()
                                     .py(px(5.))
                                     .rounded(crate::ui::palette::corner(6.))
-                                    .bg(p.ink_1)
+                                    .map(|d| crate::ui::theme::button(crate::ui::palette::main_fill(d, p)))
                                     .flex()
                                     .justify_center()
                                     .cursor_pointer()
@@ -18570,9 +18647,9 @@ impl MuApp {
                                     )
                                     .child(
                                         div()
-                                            .text_size(px(11.5))
+                                            .text_size(crate::ui::theme::ts(11.5))
                                             .font_medium()
-                                            .text_color(p.bg_0)
+                                            .text_color(if p.ui.main.is_some() { p.ui.accent_fg } else { p.ui.base })
                                             .child("Commit"),
                                     ),
                             )
@@ -18597,7 +18674,7 @@ impl MuApp {
                                     )
                                     .child(
                                         div()
-                                            .text_size(px(11.5))
+                                            .text_size(crate::ui::theme::ts(11.5))
                                             .text_color(p.ink_1)
                                             .child("Push"),
                                     ),
@@ -18623,7 +18700,7 @@ impl MuApp {
                                     )
                                     .child(
                                         div()
-                                            .text_size(px(11.5))
+                                            .text_size(crate::ui::theme::ts(11.5))
                                             .font_medium()
                                             .text_color(p.signal_soft_fg)
                                             .child("Open PR"),
@@ -18693,7 +18770,7 @@ impl MuApp {
             })
             .flex()
             .items_center()
-            .text_size(px(12.))
+            .text_size(crate::ui::theme::ts(12.))
             .text_color(if val.is_empty() { p.ink_3 } else { p.ink_1 })
             .truncate()
             .child(val)
@@ -18701,6 +18778,7 @@ impl MuApp {
     }
 
     fn render_settings_overlay(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let _area = crate::ui::theme::enter(crate::ui::theme::tokens::Area::Dialogs);
         let vis = self.settings_overlay.last_visuals();
         if !vis.visible {
             return None;
@@ -18798,7 +18876,7 @@ impl MuApp {
         // Small tab-name label above that tab's results while searching.
         let tab_heading = |tab: SettingsTab| -> AnyElement {
             div()
-                .text_size(px(11.))
+                .text_size(crate::ui::theme::ts(11.))
                 .font_medium()
                 .text_color(p.ink_3)
                 .child(tab.label())
@@ -18806,7 +18884,7 @@ impl MuApp {
         };
 
         let settings_interactive = vis.interactive
-            && crate::ui::a11y::settings_controls_interactive(self.settings_open, self.theme_studio.open);
+            && crate::ui::a11y::settings_controls_interactive(self.settings_open);
         let mut dim_bg = p.backdrop;
         // The app shows through while its background color is being picked.
         if self.settings_tab == SettingsTab::Appearance && self.config.appearance.custom_surface {
@@ -18839,7 +18917,7 @@ impl MuApp {
                                         .min_w_0()
                                         .child(
                                             div()
-                                                .text_size(px(12.5))
+                                                .text_size(crate::ui::theme::ts(12.5))
                                                 .font_semibold()
                                                 .text_color(p.ink_1)
                                                 .child("Settings"),
@@ -18869,7 +18947,7 @@ impl MuApp {
                                                     div()
                                                         .flex_1()
                                                         .min_w_0()
-                                                        .text_size(px(12.))
+                                                        .text_size(crate::ui::theme::ts(12.))
                                                         .child(self.render_dialog_input(
                                                             &self.settings_search_input,
                                                             vis.interactive,
@@ -18897,16 +18975,13 @@ impl MuApp {
                                     .cursor_pointer()
                                     .hover(|s| s.bg(p.hover))
                                     .on_click(cx.listener(|this, _, window, cx| {
-                                        if !crate::ui::a11y::settings_controls_interactive(
-                                            this.settings_open,
-                                            this.theme_studio.open,
-                                        ) {
+                                        if !crate::ui::a11y::settings_controls_interactive(this.settings_open) {
                                             return;
                                         }
                                         cx.stop_propagation();
                                         this.close_overlays_with_window(window, cx);
                                     }))
-                                    .child(div().text_size(px(11.)).text_color(p.ink_2).child("Esc")),
+                                    .child(div().text_size(crate::ui::theme::ts(11.)).text_color(p.ink_2).child("Esc")),
                                 ),
                         )
                         .child(
@@ -18945,10 +19020,7 @@ impl MuApp {
                                             .cursor_pointer()
                                             .hover(|s| s.bg(p.hover))
                                             .on_click(cx.listener(move |this, _, window, cx| {
-                                                if !crate::ui::a11y::settings_controls_interactive(
-                                                    this.settings_open,
-                                                    this.theme_studio.open,
-                                                ) {
+                                                if !crate::ui::a11y::settings_controls_interactive(this.settings_open) {
                                                     return;
                                                 }
                                                 cx.stop_propagation();
@@ -18961,7 +19033,7 @@ impl MuApp {
                                             }))
                                             .child(
                                                 div()
-                                                    .text_size(px(12.))
+                                                    .text_size(crate::ui::theme::ts(12.))
                                                     .whitespace_nowrap()
                                                     .text_color(if active {
                                                         p.ink_1
@@ -19040,7 +19112,7 @@ impl MuApp {
                                                     .justify_center()
                                                     .text_center()
                                                     .overflow_hidden()
-                                                    .text_size(px(12.5))
+                                                    .text_size(crate::ui::theme::ts(12.5))
                                                     .text_color(p.ink_3)
                                                     .child(format!(
                                                         "No settings match \"{}\"",
@@ -19052,7 +19124,10 @@ impl MuApp {
                                             d.child(tab_heading(SettingsTab::Appearance))
                                         })
                                         .when(show_tab(SettingsTab::Appearance), |d| {
-                                            d.when_some(row("set-theme"), |d, sr| {
+                                            d.when_some(row("set-look"), |d, sr| {
+                                                d.child(self.render_look_row(&p, sr.title_el(&p), sr.desc_el(&p), settings_interactive, cx))
+                                            })
+                                            .when_some(row("set-theme"), |d, sr| {
                                                 // Surface theme segmented selector (Dark-first + Light option)
                                                 d.child(
                                                     div()
@@ -19068,8 +19143,8 @@ impl MuApp {
                                                                 .flex()
                                                                 .flex_col()
                                                                 .gap_0p5()
-                                                                .child(div().text_size(px(13.)).text_color(p.ink_1).child(sr.title_el(&p)))
-                                                                .child(div().text_size(px(12.)).text_color(p.ink_3).child(sr.desc_el(&p)))
+                                                                .child(div().text_size(crate::ui::theme::ts(13.)).text_color(p.ink_1).child(sr.title_el(&p)))
+                                                                .child(div().text_size(crate::ui::theme::ts(12.)).text_color(p.ink_3).child(sr.desc_el(&p)))
                                                                 .children(sr.hint_el(&p)),
                                                         )
                                                         .child(
@@ -19104,6 +19179,7 @@ impl MuApp {
                                                                     .px(px(8.))
                                                                     .py(px(6.))
                                                                     .when(i > 0, |el| el.border_l_1().border_color(p.line))
+                                                                    .map(|el| crate::ui::theme::segment(el, i, SurfaceTheme::all().len() + 1))
                                                                     .bg(seg_bg)
                                                                     .flex()
                                                                     .items_center()
@@ -19112,10 +19188,7 @@ impl MuApp {
                                                                     .cursor_pointer()
                                                                     .hover(|s| s.bg(p.hover))
                                                                     .on_click(cx.listener(move |this, _, window, cx| {
-                                                                        if !crate::ui::a11y::settings_controls_interactive(
-                                                                            this.settings_open,
-                                                                            this.theme_studio.open,
-                                                                        ) {
+                                                                        if !crate::ui::a11y::settings_controls_interactive(this.settings_open) {
                                                                             return;
                                                                         }
                                                                         cx.stop_propagation();
@@ -19126,7 +19199,7 @@ impl MuApp {
                                                                     }))
                                                                     .child(
                                                                         div()
-                                                                            .text_size(px(12.))
+                                                                            .text_size(crate::ui::theme::ts(12.))
                                                                             .when(active, |el| el.font_medium())
                                                                             .text_color(seg_fg)
                                                                             .child(th.label()),
@@ -19157,54 +19230,10 @@ impl MuApp {
                                                                         .flex()
                                                                         .flex_col()
                                                                         .gap_0p5()
-                                                                        .child(div().text_size(px(13.)).text_color(p.ink_1).child(sr.title_el(&p)))
-                                                                        .child(div().text_size(px(12.)).text_color(p.ink_3).child(sr.desc_el(&p)))
+                                                                        .child(div().text_size(crate::ui::theme::ts(13.)).text_color(p.ink_1).child(sr.title_el(&p)))
+                                                                        .child(div().text_size(crate::ui::theme::ts(12.)).text_color(p.ink_3).child(sr.desc_el(&p)))
                                                                         .children(sr.hint_el(&p)),
                                                                 )
-                                                                .child(
-                                                                    crate::ui::a11y::a11y_button(
-                                                                        div().id("open-theme-studio-btn"),
-                                                                        p.signal,
-                                                                        "Open Theme Studio",
-                                                                        settings_interactive,
-                                                                    )
-                                                                    .flex_shrink_0()
-                                                                    .px(px(10.))
-                                                                    .py(px(5.))
-                                                                    .rounded(crate::ui::palette::corner(6.))
-                                                                    .bg(p.bg_2)
-                                                                    .border_1()
-                                                                    .border_color(p.line_strong)
-                                                                    .flex()
-                                                                    .items_center()
-                                                                    .gap_1p5()
-                                                                    .cursor_pointer()
-                                                                    .hover(|s| s.bg(p.hover))
-                                                                    .on_click(cx.listener(|this, _, window, cx| {
-                                                                        if !crate::ui::a11y::settings_controls_interactive(
-                                                                            this.settings_open,
-                                                                            this.theme_studio.open,
-                                                                        ) {
-                                                                            return;
-                                                                        }
-                                                                        window.prevent_default();
-                                                                        cx.stop_propagation();
-                                                                        this.open_theme_studio(window, cx);
-                                                                    }))
-                                                                    .child(
-                                                                        svg()
-                                                                            .path("icons/palette.svg")
-                                                                            .size(px(12.))
-                                                                            .text_color(p.ink_2),
-                                                                    )
-                                                                    .child(
-                                                                        div()
-                                                                            .text_size(px(11.5))
-                                                                            .font_medium()
-                                                                            .text_color(p.ink_1)
-                                                                            .child("Open Theme Studio"),
-                                                                    ),
-                                                                ),
                                                         )
                                                         .child(
                                                             div()
@@ -19236,17 +19265,13 @@ impl MuApp {
                                                                             .border_color(if active { p.ink_1 } else { p.line_strong })
                                                                             .cursor_pointer()
                                                                             .on_click(cx.listener(move |this, _, window, cx| {
-                                                                                if !crate::ui::a11y::settings_controls_interactive(
-                                                                                    this.settings_open,
-                                                                                    this.theme_studio.open,
-                                                                                ) {
+                                                                                if !crate::ui::a11y::settings_controls_interactive(this.settings_open) {
                                                                                     return;
                                                                                 }
                                                                                 cx.stop_propagation();
                                                                                 this.config.appearance.accent_hex = hex_owned.clone();
                                                                                 let v = hex_owned.clone();
                                                                                 this.accent_hex_input.update(cx, |s, cx| s.set_value(v, window, cx));
-                                                                                apply_gpui_theme(&this.config.appearance, cx);
                                                                                 let _ = this.save_config();
                                                                                 cx.notify();
                                                                             }))
@@ -19288,8 +19313,8 @@ impl MuApp {
                                                                 .flex()
                                                                 .flex_col()
                                                                 .gap_0p5()
-                                                                .child(div().text_size(px(13.)).text_color(p.ink_1).child(sr.title_el(&p)))
-                                                                .child(div().text_size(px(12.)).text_color(p.ink_3).child(sr.desc_el(&p)))
+                                                                .child(div().text_size(crate::ui::theme::ts(13.)).text_color(p.ink_1).child(sr.title_el(&p)))
+                                                                .child(div().text_size(crate::ui::theme::ts(12.)).text_color(p.ink_3).child(sr.desc_el(&p)))
                                                                 .children(sr.hint_el(&p)),
                                                         )
                                                         .child(
@@ -19319,14 +19344,12 @@ impl MuApp {
                                                                     .px(px(10.))
                                                                     .py(px(5.))
                                                                     .when(i > 0, |el| el.border_l_1().border_color(p.line))
+                                                                    .map(|el| crate::ui::theme::segment(el, i, FontScale::all().len()))
                                                                     .bg(seg_bg)
                                                                     .cursor_pointer()
                                                                     .hover(|s| s.bg(p.hover))
                                                                     .on_click(cx.listener(move |this, _, _, cx| {
-                                                                        if !crate::ui::a11y::settings_controls_interactive(
-                                                                            this.settings_open,
-                                                                            this.theme_studio.open,
-                                                                        ) {
+                                                                        if !crate::ui::a11y::settings_controls_interactive(this.settings_open) {
                                                                             return;
                                                                         }
                                                                         cx.stop_propagation();
@@ -19336,7 +19359,7 @@ impl MuApp {
                                                                     }))
                                                                     .child(
                                                                         div()
-                                                                            .text_size(px(12.))
+                                                                            .text_size(crate::ui::theme::ts(12.))
                                                                             .when(active, |el| el.font_medium())
                                                                             .text_color(seg_fg)
                                                                             .child(fs_opt.label()),
@@ -19360,8 +19383,8 @@ impl MuApp {
                                                                 .flex()
                                                                 .flex_col()
                                                                 .gap_0p5()
-                                                                .child(div().text_size(px(13.)).text_color(p.ink_1).child(sr.title_el(&p)))
-                                                                .child(div().text_size(px(12.)).text_color(p.ink_3).child(sr.desc_el(&p)))
+                                                                .child(div().text_size(crate::ui::theme::ts(13.)).text_color(p.ink_1).child(sr.title_el(&p)))
+                                                                .child(div().text_size(crate::ui::theme::ts(12.)).text_color(p.ink_3).child(sr.desc_el(&p)))
                                                                 .children(sr.hint_el(&p)),
                                                         )
                                                         .child(
@@ -19391,14 +19414,12 @@ impl MuApp {
                                                                     .px(px(10.))
                                                                     .py(px(5.))
                                                                     .when(i > 0, |el| el.border_l_1().border_color(p.line))
+                                                                    .map(|el| crate::ui::theme::segment(el, i, UiDensity::all().len()))
                                                                     .bg(seg_bg)
                                                                     .cursor_pointer()
                                                                     .hover(|s| s.bg(p.hover))
                                                                     .on_click(cx.listener(move |this, _, _, cx| {
-                                                                        if !crate::ui::a11y::settings_controls_interactive(
-                                                                            this.settings_open,
-                                                                            this.theme_studio.open,
-                                                                        ) {
+                                                                        if !crate::ui::a11y::settings_controls_interactive(this.settings_open) {
                                                                             return;
                                                                         }
                                                                         cx.stop_propagation();
@@ -19408,7 +19429,7 @@ impl MuApp {
                                                                     }))
                                                                     .child(
                                                                         div()
-                                                                            .text_size(px(12.))
+                                                                            .text_size(crate::ui::theme::ts(12.))
                                                                             .when(active, |el| el.font_medium())
                                                                             .text_color(seg_fg)
                                                                             .child(den.label()),
@@ -19432,8 +19453,8 @@ impl MuApp {
                                                                 .flex()
                                                                 .flex_col()
                                                                 .gap_0p5()
-                                                                .child(div().text_size(px(13.)).text_color(p.ink_1).child(sr.title_el(&p)))
-                                                                .child(div().text_size(px(12.)).text_color(p.ink_3).child(sr.desc_el(&p)))
+                                                                .child(div().text_size(crate::ui::theme::ts(13.)).text_color(p.ink_1).child(sr.title_el(&p)))
+                                                                .child(div().text_size(crate::ui::theme::ts(12.)).text_color(p.ink_3).child(sr.desc_el(&p)))
                                                                 .children(sr.hint_el(&p)),
                                                         )
                                                         .child(
@@ -19463,25 +19484,22 @@ impl MuApp {
                                                                     .px(px(10.))
                                                                     .py(px(5.))
                                                                     .when(i > 0, |el| el.border_l_1().border_color(p.line))
+                                                                    .map(|el| crate::ui::theme::segment(el, i, CornerStyle::all().len()))
                                                                     .bg(seg_bg)
                                                                     .cursor_pointer()
                                                                     .hover(|s| s.bg(p.hover))
                                                                     .on_click(cx.listener(move |this, _, _, cx| {
-                                                                        if !crate::ui::a11y::settings_controls_interactive(
-                                                                            this.settings_open,
-                                                                            this.theme_studio.open,
-                                                                        ) {
+                                                                        if !crate::ui::a11y::settings_controls_interactive(this.settings_open) {
                                                                             return;
                                                                         }
                                                                         cx.stop_propagation();
                                                                         this.config.appearance.corner_style = cs;
-                                                                        apply_gpui_theme(&this.config.appearance, cx);
                                                                         let _ = this.save_config();
                                                                         cx.notify();
                                                                     }))
                                                                     .child(
                                                                         div()
-                                                                            .text_size(px(12.))
+                                                                            .text_size(crate::ui::theme::ts(12.))
                                                                             .when(active, |el| el.font_medium())
                                                                             .text_color(seg_fg)
                                                                             .child(cs.label()),
@@ -19550,7 +19568,7 @@ impl MuApp {
                                                         .gap_1()
                                                         .child(
                                                             div()
-                                                                .text_size(px(12.))
+                                                                .text_size(crate::ui::theme::ts(12.))
                                                                 .text_color(p.ink_2)
                                                                 .child(sr.title_el(&p)),
                                                         )
@@ -19571,15 +19589,7 @@ impl MuApp {
                                                         cx.listener(|this, _, window, cx| {
                                                             this.config.appearance = AppearanceSettings::default();
                                                             this.frame_pacer.borrow_mut().reset();
-                                                            let hex = this.config.appearance.accent_hex.clone();
-                                                            let font = this.config.appearance.code_font.clone();
-                                                            this.accent_hex_input.update(cx, |s, cx| s.set_value(hex, window, cx));
-                                                            this.panel_color.reset(window, cx);
-                                                            this.code_font_input.update(cx, |s, cx| s.set_value(font, window, cx));
-                                                            apply_gpui_theme(&this.config.appearance, cx);
-                                                            let _ = this.save_config();
-                                                            this.status_notice = Some("Appearance reset".into());
-                                                            cx.notify();
+                                                            this.reset_look(window, cx);
                                                         }),
                                                     )),
                                                 ],
@@ -19759,14 +19769,14 @@ impl MuApp {
                                                                     .gap_1p5()
                                                                     .child(
                                                                         div()
-                                                                            .text_size(px(12.))
+                                                                            .text_size(crate::ui::theme::ts(12.))
                                                                             .font_medium()
                                                                             .text_color(warn_fg)
                                                                             .child("Higher cost & quota — enable OpenAI Codex Fast mode?"),
                                                                     )
                                                                     .child(
                                                                         div()
-                                                                            .text_size(px(11.5))
+                                                                            .text_size(crate::ui::theme::ts(11.5))
                                                                             .text_color(p.ink_2)
                                                                             .child("Off by default. OpenAI priority processing can cost more or use more quota. Applies to OpenAI Codex stages and workers on supported Codex models only; Claude, Gemini, and other settings stay unchanged."),
                                                                     )
@@ -19789,10 +19799,7 @@ impl MuApp {
                                                                                 .bg(warn_fg)
                                                                                 .cursor_pointer()
                                                                                 .on_click(cx.listener(|this, _, _, cx| {
-                                                                                    if !crate::ui::a11y::settings_controls_interactive(
-                                                                                        this.settings_open,
-                                                                                        this.theme_studio.open,
-                                                                                    ) {
+                                                                                    if !crate::ui::a11y::settings_controls_interactive(this.settings_open) {
                                                                                         return;
                                                                                     }
                                                                                     cx.stop_propagation();
@@ -19811,7 +19818,7 @@ impl MuApp {
                                                                                 }))
                                                                                 .child(
                                                                                     div()
-                                                                                        .text_size(px(11.5))
+                                                                                        .text_size(crate::ui::theme::ts(11.5))
                                                                                         .font_medium()
                                                                                         .text_color(warn_btn_fg)
                                                                                         .child("Enable Fast mode"),
@@ -19833,10 +19840,7 @@ impl MuApp {
                                                                                 .cursor_pointer()
                                                                                 .hover(|s| s.bg(p.hover))
                                                                                 .on_click(cx.listener(|this, _, _, cx| {
-                                                                                    if !crate::ui::a11y::settings_controls_interactive(
-                                                                                        this.settings_open,
-                                                                                        this.theme_studio.open,
-                                                                                    ) {
+                                                                                    if !crate::ui::a11y::settings_controls_interactive(this.settings_open) {
                                                                                         return;
                                                                                     }
                                                                                     cx.stop_propagation();
@@ -19845,7 +19849,7 @@ impl MuApp {
                                                                                 }))
                                                                                 .child(
                                                                                     div()
-                                                                                        .text_size(px(11.5))
+                                                                                        .text_size(crate::ui::theme::ts(11.5))
                                                                                         .text_color(p.ink_2)
                                                                                         .child("Cancel"),
                                                                                 ),
@@ -19856,7 +19860,7 @@ impl MuApp {
                                                         .when(fast_on, |d| {
                                                             d.child(
                                                                 div()
-                                                                    .text_size(px(11.5))
+                                                                    .text_size(crate::ui::theme::ts(11.5))
                                                                     .text_color(warn_fg)
                                                                     .child("Active · Priority processing can cost more or use more quota. Applies to OpenAI Codex stages and workers on supported Codex models only."),
                                                             )
@@ -19996,7 +20000,7 @@ impl MuApp {
                                                         .gap_1()
                                                         .child(
                                                             div()
-                                                                .text_size(px(11.5))
+                                                                .text_size(crate::ui::theme::ts(11.5))
                                                                 .text_color(p.ink_2)
                                                                 .child(sr.title_el(&p)),
                                                         )
@@ -20016,7 +20020,7 @@ impl MuApp {
                                                         .gap_1()
                                                         .child(
                                                             div()
-                                                                .text_size(px(11.5))
+                                                                .text_size(crate::ui::theme::ts(11.5))
                                                                 .text_color(p.ink_2)
                                                                 .child(sr.title_el(&p)),
                                                         )
@@ -20075,14 +20079,14 @@ impl MuApp {
                                                                         .gap_0p5()
                                                                         .child(
                                                                             div()
-                                                                                .text_size(px(13.))
+                                                                                .text_size(crate::ui::theme::ts(13.))
                                                                                 .font_medium()
                                                                                 .text_color(p.ink_1)
                                                                                 .child(sr.title_el(&p)),
                                                                         )
                                                                         .child(
                                                                             div()
-                                                                                .text_size(px(12.))
+                                                                                .text_size(crate::ui::theme::ts(12.))
                                                                                 .text_color(p.ink_3)
                                                                                 .child(sr.desc_el(&p)),
                                                                         )
@@ -20115,10 +20119,7 @@ impl MuApp {
                                                                         .cursor_pointer()
                                                                         .hover(|s| s.bg(p.hover))
                                                                         .on_click(cx.listener(|this, _, _, cx| {
-                                                                            if !crate::ui::a11y::settings_controls_interactive(
-                                                                                this.settings_open,
-                                                                                this.theme_studio.open,
-                                                                            ) {
+                                                                            if !crate::ui::a11y::settings_controls_interactive(this.settings_open) {
                                                                                 return;
                                                                             }
                                                                             cx.stop_propagation();
@@ -20128,7 +20129,7 @@ impl MuApp {
                                                                         }))
                                                                         .child(
                                                                             div()
-                                                                                .text_size(px(11.))
+                                                                                .text_size(crate::ui::theme::ts(11.))
                                                                                 .text_color(if expanded {
                                                                                     p.signal
                                                                                 } else {
@@ -20156,7 +20157,7 @@ impl MuApp {
                                                                             .border_color(p.signal)
                                                                             .child(
                                                                                 div()
-                                                                                    .text_size(px(11.5))
+                                                                                    .text_size(crate::ui::theme::ts(11.5))
                                                                                     .font_medium()
                                                                                     .text_color(p.signal_soft_fg)
                                                                                     .child(format!("Custom: {cur_model_id}")),
@@ -20188,10 +20189,7 @@ impl MuApp {
                                                                     .cursor_pointer()
                                                                     .hover(|s| s.bg(p.hover))
                                                                     .on_click(cx.listener(move |this, _, _, cx| {
-                                                                        if !crate::ui::a11y::settings_controls_interactive(
-                                                                            this.settings_open,
-                                                                            this.theme_studio.open,
-                                                                        ) {
+                                                                        if !crate::ui::a11y::settings_controls_interactive(this.settings_open) {
                                                                             return;
                                                                         }
                                                                         cx.stop_propagation();
@@ -20204,7 +20202,7 @@ impl MuApp {
                                                                     })
                                                                     .child(
                                                                         div()
-                                                                            .text_size(px(11.5))
+                                                                            .text_size(crate::ui::theme::ts(11.5))
                                                                             .font_medium()
                                                                             .text_color(if active { p.signal } else { p.ink_2 })
                                                                             .child(spec.display_name),
@@ -20231,14 +20229,14 @@ impl MuApp {
                                                                 .gap_0p5()
                                                                 .child(
                                                                     div()
-                                                                        .text_size(px(13.))
+                                                                        .text_size(crate::ui::theme::ts(13.))
                                                                         .font_medium()
                                                                         .text_color(p.ink_1)
                                                                         .child(sr.title_el(&p)),
                                                                 )
                                                                 .child(
                                                                     div()
-                                                                        .text_size(px(12.))
+                                                                        .text_size(crate::ui::theme::ts(12.))
                                                                         .text_color(p.ink_3)
                                                                         .child(sr.desc_el(&p)),
                                                                 )
@@ -20268,10 +20266,7 @@ impl MuApp {
                                                                     .cursor_pointer()
                                                                     .hover(|s| s.bg(p.hover))
                                                                     .on_click(cx.listener(|this, _, _, cx| {
-                                                                        if !crate::ui::a11y::settings_controls_interactive(
-                                                                            this.settings_open,
-                                                                            this.theme_studio.open,
-                                                                        ) {
+                                                                        if !crate::ui::a11y::settings_controls_interactive(this.settings_open) {
                                                                             return;
                                                                         }
                                                                         cx.stop_propagation();
@@ -20281,7 +20276,7 @@ impl MuApp {
                                                                     }))
                                                                     .child(
                                                                         div()
-                                                                            .text_size(px(11.5))
+                                                                            .text_size(crate::ui::theme::ts(11.5))
                                                                             .font_medium()
                                                                             .text_color(if is_none { p.signal } else { p.ink_2 })
                                                                             .child("None (Default Model)"),
@@ -20309,10 +20304,7 @@ impl MuApp {
                                                                     .cursor_pointer()
                                                                     .hover(|s| s.bg(p.hover))
                                                                     .on_click(cx.listener(move |this, _, _, cx| {
-                                                                        if !crate::ui::a11y::settings_controls_interactive(
-                                                                            this.settings_open,
-                                                                            this.theme_studio.open,
-                                                                        ) {
+                                                                        if !crate::ui::a11y::settings_controls_interactive(this.settings_open) {
                                                                             return;
                                                                         }
                                                                         cx.stop_propagation();
@@ -20322,7 +20314,7 @@ impl MuApp {
                                                                     }))
                                                                     .child(
                                                                         div()
-                                                                            .text_size(px(11.5))
+                                                                            .text_size(crate::ui::theme::ts(11.5))
                                                                             .font_medium()
                                                                             .text_color(if is_act { p.signal } else { p.ink_2 })
                                                                             .child(format!("{} ({})", tpl.name, tpl.nodes.len())),
@@ -20494,7 +20486,7 @@ impl MuApp {
                                                         .gap_3()
                                                         .child(
                                                             div()
-                                                                .text_size(px(13.))
+                                                                .text_size(crate::ui::theme::ts(13.))
                                                                 .font_medium()
                                                                 .text_color(p.ink_1)
                                                                 .child(sr.title_el(&p)),
@@ -20528,8 +20520,8 @@ impl MuApp {
                                                                         .flex()
                                                                         .flex_col()
                                                                         .gap_0p5()
-                                                                        .child(div().text_size(px(13.)).text_color(p.ink_1).child(hl("Trigger threshold")))
-                                                                        .child(div().text_size(px(12.)).text_color(p.ink_3).child(hl_desc("Compact automatically once context fill hits this percentage, for models without an exact limit"))),
+                                                                        .child(div().text_size(crate::ui::theme::ts(13.)).text_color(p.ink_1).child(hl("Trigger threshold")))
+                                                                        .child(div().text_size(crate::ui::theme::ts(12.)).text_color(p.ink_3).child(hl_desc("Compact automatically once context fill hits this percentage, for models without an exact limit"))),
                                                                 )
                                                                 .child(
                                                                     div()
@@ -20563,14 +20555,12 @@ impl MuApp {
                                                                                     .px(px(8.))
                                                                                     .py(px(5.))
                                                                                     .when(i > 0, |el| el.border_l_1().border_color(p.line))
+                                                                                    .map(|el| crate::ui::theme::segment(el, i, 4))
                                                                                     .bg(seg_bg)
                                                                                     .cursor_pointer()
                                                                                     .hover(|s| s.bg(p.hover))
                                                                                     .on_click(cx.listener(move |this, _, window, cx| {
-                                                                                        if !crate::ui::a11y::settings_controls_interactive(
-                                                                                            this.settings_open,
-                                                                                            this.theme_studio.open,
-                                                                                        ) {
+                                                                                        if !crate::ui::a11y::settings_controls_interactive(this.settings_open) {
                                                                                             return;
                                                                                         }
                                                                                         cx.stop_propagation();
@@ -20583,7 +20573,7 @@ impl MuApp {
                                                                                     }))
                                                                                     .child(
                                                                                         div()
-                                                                                            .text_size(px(11.5))
+                                                                                            .text_size(crate::ui::theme::ts(11.5))
                                                                                             .when(active, |el| el.font_medium())
                                                                                             .text_color(seg_fg)
                                                                                             .child(format!("{pct}%")),
@@ -20616,7 +20606,7 @@ impl MuApp {
                                                                         .justify_between()
                                                                         .child(
                                                                             div()
-                                                                                .text_size(px(12.5))
+                                                                                .text_size(crate::ui::theme::ts(12.5))
                                                                                 .text_color(p.ink_1)
                                                                                 .child(hl(&compact_limit_title)),
                                                                         )
@@ -20625,7 +20615,7 @@ impl MuApp {
                                                                             |el| {
                                                                                 el.child(
                                                                                     div()
-                                                                                        .text_size(px(11.))
+                                                                                        .text_size(crate::ui::theme::ts(11.))
                                                                                         .font_medium()
                                                                                         .text_color(p.signal)
                                                                                         .child(format!(
@@ -20649,7 +20639,7 @@ impl MuApp {
                                                                 .when(!other_limits.is_empty(), |el| {
                                                                     el.child(
                                                                         div()
-                                                                            .text_size(px(12.))
+                                                                            .text_size(crate::ui::theme::ts(12.))
                                                                             .text_color(p.ink_3)
                                                                             .child(format!("Other limits: {other_limits}")),
                                                                     )
@@ -20669,8 +20659,8 @@ impl MuApp {
                                                                         .flex()
                                                                         .flex_col()
                                                                         .gap_0p5()
-                                                                        .child(div().text_size(px(13.)).text_color(p.ink_1).child(hl("Compaction style")))
-                                                                        .child(div().text_size(px(12.)).text_color(p.ink_3).child(hl_desc("Controls how much detail is preserved in handoffs"))),
+                                                                        .child(div().text_size(crate::ui::theme::ts(13.)).text_color(p.ink_1).child(hl("Compaction style")))
+                                                                        .child(div().text_size(crate::ui::theme::ts(12.)).text_color(p.ink_3).child(hl_desc("Controls how much detail is preserved in handoffs"))),
                                                                 )
                                                                 .child(
                                                                     div()
@@ -20699,14 +20689,12 @@ impl MuApp {
                                                                             .px(px(9.))
                                                                             .py(px(5.))
                                                                             .when(i > 0, |el| el.border_l_1().border_color(p.line))
+                                                                            .map(|el| crate::ui::theme::segment(el, i, CompactStrategy::all().len()))
                                                                             .bg(seg_bg)
                                                                             .cursor_pointer()
                                                                             .hover(|s| s.bg(p.hover))
                                                                             .on_click(cx.listener(move |this, _, _, cx| {
-                                                                                if !crate::ui::a11y::settings_controls_interactive(
-                                                                                    this.settings_open,
-                                                                                    this.theme_studio.open,
-                                                                                ) {
+                                                                                if !crate::ui::a11y::settings_controls_interactive(this.settings_open) {
                                                                                     return;
                                                                                 }
                                                                                 cx.stop_propagation();
@@ -20716,7 +20704,7 @@ impl MuApp {
                                                                             }))
                                                                             .child(
                                                                                 div()
-                                                                                    .text_size(px(11.5))
+                                                                                    .text_size(crate::ui::theme::ts(11.5))
                                                                                     .when(active, |el| el.font_medium())
                                                                                         .text_color(seg_fg)
                                                                                         .child(st.label()),
@@ -20751,7 +20739,7 @@ impl MuApp {
                                                                 .gap_1p5()
                                                                 .child(
                                                                     div()
-                                                                        .text_size(px(12.))
+                                                                        .text_size(crate::ui::theme::ts(12.))
                                                                         .text_color(p.ink_2)
                                                                         .child(hl("Custom compaction instructions")),
                                                                 )
@@ -20910,7 +20898,7 @@ impl MuApp {
                                                         .gap_1p5()
                                                         .child(
                                                             div()
-                                                                .text_size(px(12.))
+                                                                .text_size(crate::ui::theme::ts(12.))
                                                                 .text_color(p.ink_1)
                                                                 .child(sr.title_el(&p)),
                                                         )
@@ -20930,6 +20918,8 @@ impl MuApp {
                                             d.child(tab_heading(SettingsTab::McpSkills))
                                         })
                                         .when(show_tab(SettingsTab::McpSkills), |d| {
+                                            let more = row("mcp-servers").is_some() || row("mcp-skills").is_some();
+                                            let d = d.when_some(row("mu-design"), |d, sr| d.child(self.render_mu_design_row(&sr, more, cx)));
                                             d.when_some(row("mcp-servers"), |d, sr| {
                                             d.child(
                                                 div()
@@ -20941,7 +20931,7 @@ impl MuApp {
                                                     .border_color(p.line)
                                                     .child(
                                                         div()
-                                                            .text_size(px(13.))
+                                                            .text_size(crate::ui::theme::ts(13.))
                                                             .font_medium()
                                                             .text_color(p.ink_1)
                                                             .child(sr.title_el(&p)),
@@ -20965,19 +20955,16 @@ impl MuApp {
                                                                 .px(px(9.))
                                                                 .py(px(5.))
                                                                 .rounded(crate::ui::palette::corner(5.))
-                                                                .bg(p.ink_1)
+                                                                .map(|d| crate::ui::theme::button(crate::ui::palette::main_fill(d, p)))
                                                                 .cursor_pointer()
                                                                 .on_click(cx.listener(|this, _, window, cx| {
-                                                                    if !crate::ui::a11y::settings_controls_interactive(
-                                                                        this.settings_open,
-                                                                        this.theme_studio.open,
-                                                                    ) {
+                                                                    if !crate::ui::a11y::settings_controls_interactive(this.settings_open) {
                                                                         return;
                                                                     }
                                                                     cx.stop_propagation();
                                                                     this.add_mcp_server(window, cx);
                                                                 }))
-                                                                .child(div().text_size(px(11.5)).font_medium().text_color(p.bg_0).child("Add")),
+                                                                .child(div().text_size(crate::ui::theme::ts(11.5)).font_medium().text_color(if p.ui.main.is_some() { p.ui.accent_fg } else { p.ui.base }).child("Add")),
                                                             ),
                                                     )
                                                     .children(self.mcp_servers.iter().map(|srv| {
@@ -21000,8 +20987,8 @@ impl MuApp {
                                                                     .min_w_0()
                                                                     .flex()
                                                                     .flex_col()
-                                                                    .child(div().text_size(px(12.)).font_medium().text_color(p.ink_1).child(srv.name.clone()))
-                                                                    .child(div().text_size(px(11.)).text_color(p.ink_3).truncate().child(format!("{} {}", srv.command, srv.args))),
+                                                                    .child(div().text_size(crate::ui::theme::ts(12.)).font_medium().text_color(p.ink_1).child(srv.name.clone()))
+                                                                    .child(div().text_size(crate::ui::theme::ts(11.)).text_color(p.ink_3).truncate().child(format!("{} {}", srv.command, srv.args))),
                                                             )
                                                             .child(
                                                                 div()
@@ -21013,10 +21000,7 @@ impl MuApp {
                                                                         format!("Toggle MCP server {srv_name}"),
                                                                         srv.enabled,
                                                                         cx.listener(move |this, _, _, cx| {
-                                                                            if !crate::ui::a11y::settings_controls_interactive(
-                                                                                this.settings_open,
-                                                                                this.theme_studio.open,
-                                                                            ) {
+                                                                            if !crate::ui::a11y::settings_controls_interactive(this.settings_open) {
                                                                                 return;
                                                                             }
                                                                             cx.stop_propagation();
@@ -21036,14 +21020,11 @@ impl MuApp {
                                                                         )
                                                                         .px(px(5.))
                                                                         .cursor_pointer()
-                                                                        .text_size(px(12.))
+                                                                        .text_size(crate::ui::theme::ts(12.))
                                                                         .text_color(p.ink_3)
                                                                         .rounded(crate::ui::palette::corner(4.)).hover(|s| s.bg(p.hover))
                                                                         .on_click(cx.listener(move |this, _, _, cx| {
-                                                                            if !crate::ui::a11y::settings_controls_interactive(
-                                                                                this.settings_open,
-                                                                                this.theme_studio.open,
-                                                                            ) {
+                                                                            if !crate::ui::a11y::settings_controls_interactive(this.settings_open) {
                                                                                 return;
                                                                             }
                                                                             cx.stop_propagation();
@@ -21070,7 +21051,7 @@ impl MuApp {
                                                             .justify_between()
                                                             .child(
                                                                 div()
-                                                                    .text_size(px(13.))
+                                                                    .text_size(crate::ui::theme::ts(13.))
                                                                     .font_medium()
                                                                     .text_color(p.ink_1)
                                                                     .child(search_text(&self.skills_title(), &sr.m.title_ranges, &p)),
@@ -21090,10 +21071,7 @@ impl MuApp {
                                                                 .cursor_pointer()
                                                                 .hover(|s| s.bg(p.hover))
                                                                 .on_click(cx.listener(|this, _, _, cx| {
-                                                                    if !crate::ui::a11y::settings_controls_interactive(
-                                                                        this.settings_open,
-                                                                        this.theme_studio.open,
-                                                                    ) {
+                                                                    if !crate::ui::a11y::settings_controls_interactive(this.settings_open) {
                                                                         return;
                                                                     }
                                                                     cx.stop_propagation();
@@ -21102,7 +21080,7 @@ impl MuApp {
                                                                     this.status_notice = Some("Rescanning universal skills…".into());
                                                                     cx.notify();
                                                                 }))
-                                                                .child(div().text_size(px(11.)).text_color(p.ink_2).child("Rescan")),
+                                                                .child(div().text_size(crate::ui::theme::ts(11.)).text_color(p.ink_2).child("Rescan")),
                                                             ),
                                                     )
                                                     .children(sr.hint_el(&p))
@@ -21123,19 +21101,16 @@ impl MuApp {
                                                                 .px(px(9.))
                                                                 .py(px(5.))
                                                                 .rounded(crate::ui::palette::corner(5.))
-                                                                .bg(p.ink_1)
+                                                                .map(|d| crate::ui::theme::button(crate::ui::palette::main_fill(d, p)))
                                                                 .cursor_pointer()
                                                                 .on_click(cx.listener(|this, _, window, cx| {
-                                                                    if !crate::ui::a11y::settings_controls_interactive(
-                                                                        this.settings_open,
-                                                                        this.theme_studio.open,
-                                                                    ) {
+                                                                    if !crate::ui::a11y::settings_controls_interactive(this.settings_open) {
                                                                         return;
                                                                     }
                                                                     cx.stop_propagation();
                                                                     this.add_skill(window, cx);
                                                                 }))
-                                                                .child(div().text_size(px(11.5)).font_medium().text_color(p.bg_0).child("Add")),
+                                                                .child(div().text_size(crate::ui::theme::ts(11.5)).font_medium().text_color(if p.ui.main.is_some() { p.ui.accent_fg } else { p.ui.base }).child("Add")),
                                                             ),
                                                     )
                                                     .children(self.discovered_skills.iter().map(|sk| {
@@ -21156,8 +21131,8 @@ impl MuApp {
                                                                     .flex()
                                                                     .items_center()
                                                                     .gap_2()
-                                                                    .child(div().text_size(px(12.)).font_medium().text_color(p.signal).child(format!("/{}", sk.name)))
-                                                                    .child(div().text_size(px(11.)).text_color(p.ink_3).truncate().child(sk.description.clone())),
+                                                                    .child(div().text_size(crate::ui::theme::ts(12.)).font_medium().text_color(p.signal).child(format!("/{}", sk.name)))
+                                                                    .child(div().text_size(crate::ui::theme::ts(11.)).text_color(p.ink_3).truncate().child(sk.description.clone())),
                                                             )
                                                             .child(
                                                                 div()
@@ -21166,7 +21141,7 @@ impl MuApp {
                                                                     .py(px(1.))
                                                                     .rounded(crate::ui::palette::corner(4.))
                                                                     .bg(p.bg_1)
-                                                                    .text_size(px(10.))
+                                                                    .text_size(crate::ui::theme::ts(10.))
                                                                     .text_color(p.ink_3)
                                                                     .child(sk.source.clone()),
                                                             )
@@ -21190,8 +21165,8 @@ impl MuApp {
                                                                     .flex()
                                                                     .items_center()
                                                                     .gap_2()
-                                                                    .child(div().text_size(px(12.)).font_medium().text_color(p.signal).child(format!("/{}", sk.name)))
-                                                                    .child(div().text_size(px(11.)).text_color(p.ink_3).truncate().child(sk.description.clone())),
+                                                                    .child(div().text_size(crate::ui::theme::ts(12.)).font_medium().text_color(p.signal).child(format!("/{}", sk.name)))
+                                                                    .child(div().text_size(crate::ui::theme::ts(11.)).text_color(p.ink_3).truncate().child(sk.description.clone())),
                                                             )
                                                             .child(
                                                                 crate::ui::a11y::a11y_button(
@@ -21202,14 +21177,11 @@ impl MuApp {
                                                                 )
                                                                 .px(px(5.))
                                                                 .cursor_pointer()
-                                                                .text_size(px(12.))
+                                                                .text_size(crate::ui::theme::ts(12.))
                                                                 .text_color(p.ink_3)
                                                                 .rounded(crate::ui::palette::corner(4.)).hover(|s| s.bg(p.hover))
                                                                 .on_click(cx.listener(move |this, _, _, cx| {
-                                                                    if !crate::ui::a11y::settings_controls_interactive(
-                                                                        this.settings_open,
-                                                                        this.theme_studio.open,
-                                                                    ) {
+                                                                    if !crate::ui::a11y::settings_controls_interactive(this.settings_open) {
                                                                         return;
                                                                     }
                                                                     cx.stop_propagation();
@@ -21238,14 +21210,14 @@ impl MuApp {
                                                     .gap_2()
                                                     .child(
                                                         div()
-                                                            .text_size(px(13.))
+                                                            .text_size(crate::ui::theme::ts(13.))
                                                             .font_medium()
                                                             .text_color(p.ink_1)
                                                             .child(sr.title_el(&p)),
                                                     )
                                                     .child(
                                                         div()
-                                                            .text_size(px(11.5))
+                                                            .text_size(crate::ui::theme::ts(11.5))
                                                             .text_color(p.ink_3)
                                                             .child(sr.desc_el(&p)),
                                                     )
@@ -21258,16 +21230,13 @@ impl MuApp {
                                                             .child(div().w(px(120.)).child(self.render_dialog_input(&self.auto_name_input, vis.interactive, false, true, &p, cx)))
                                                             .child(div().flex_1().child(self.render_dialog_input(&self.auto_prompt_input, vis.interactive, false, true, &p, cx)))
                                                             .child(div().w(px(64.)).child(self.render_dialog_input(&self.auto_interval_input, vis.interactive, false, true, &p, cx)))
-                                                            .child(div().text_size(px(11.5)).text_color(p.ink_2).child("Research"))
+                                                            .child(div().text_size(crate::ui::theme::ts(11.5)).text_color(p.ink_2).child("Research"))
                                                             .child(self.render_toggle_switch(
                                                                 "auto-research",
                                                                 "Run as research: send researchers out and save a report",
                                                                 self.auto_research,
                                                                 cx.listener(|this, _, _, cx| {
-                                                                    if !crate::ui::a11y::settings_controls_interactive(
-                                                                        this.settings_open,
-                                                                        this.theme_studio.open,
-                                                                    ) {
+                                                                    if !crate::ui::a11y::settings_controls_interactive(this.settings_open) {
                                                                         return;
                                                                     }
                                                                     cx.stop_propagation();
@@ -21285,23 +21254,20 @@ impl MuApp {
                                                                 .px(px(9.))
                                                                 .py(px(5.))
                                                                 .rounded(crate::ui::palette::corner(5.))
-                                                                .bg(p.ink_1)
+                                                                .map(|d| crate::ui::theme::button(crate::ui::palette::main_fill(d, p)))
                                                                 .cursor_pointer()
                                                                 .on_click(cx.listener(|this, _, window, cx| {
-                                                                    if !crate::ui::a11y::settings_controls_interactive(
-                                                                        this.settings_open,
-                                                                        this.theme_studio.open,
-                                                                    ) {
+                                                                    if !crate::ui::a11y::settings_controls_interactive(this.settings_open) {
                                                                         return;
                                                                     }
                                                                     cx.stop_propagation();
                                                                     this.add_automation_job(window, cx);
                                                                 }))
-                                                                .child(div().text_size(px(11.5)).font_medium().text_color(p.bg_0).child("Add")),
+                                                                .child(div().text_size(crate::ui::theme::ts(11.5)).font_medium().text_color(if p.ui.main.is_some() { p.ui.accent_fg } else { p.ui.base }).child("Add")),
                                                             ),
                                                     )
                                                     .children(self.auto_error.map(|e| {
-                                                        div().text_size(px(12.)).text_color(p.warn_fg).child(e)
+                                                        div().text_size(crate::ui::theme::ts(12.)).text_color(p.warn_fg).child(e)
                                                     }))
                                                     .children(self.automations.iter().map(|job| {
                                                         let jid_run = job.id.clone();
@@ -21324,8 +21290,8 @@ impl MuApp {
                                                                     .flex()
                                                                     .flex_col()
                                                                     .gap_0p5()
-                                                                    .child(div().text_size(px(12.)).font_medium().text_color(p.ink_1).child(format!("{} · {}every {}", job.name, if job.research { "Research · " } else { "" }, crate::scheduler::interval_text(job.interval_mins))))
-                                                                    .child(div().text_size(px(11.)).text_color(p.ink_3).truncate().child(format!("{} — {}", job.last_status, job.prompt))),
+                                                                    .child(div().text_size(crate::ui::theme::ts(12.)).font_medium().text_color(p.ink_1).child(format!("{} · {}every {}", job.name, if job.research { "Research · " } else { "" }, crate::scheduler::interval_text(job.interval_mins))))
+                                                                    .child(div().text_size(crate::ui::theme::ts(11.)).text_color(p.ink_3).truncate().child(format!("{} — {}", job.last_status, job.prompt))),
                                                             )
                                                             .child(
                                                                 div()
@@ -21348,10 +21314,7 @@ impl MuApp {
                                                                         .border_color(p.signal)
                                                                         .cursor_pointer()
                                                                         .on_click(cx.listener(move |this, _, _, cx| {
-                                                                            if !crate::ui::a11y::settings_controls_interactive(
-                                                                                this.settings_open,
-                                                                                this.theme_studio.open,
-                                                                            ) {
+                                                                            if !crate::ui::a11y::settings_controls_interactive(this.settings_open) {
                                                                                 return;
                                                                             }
                                                                             cx.stop_propagation();
@@ -21366,17 +21329,14 @@ impl MuApp {
                                                                                 cx.notify();
                                                                             }
                                                                         }))
-                                                                        .child(div().text_size(px(10.5)).font_medium().text_color(p.signal_soft_fg).child("Run Now")),
+                                                                        .child(div().text_size(crate::ui::theme::ts(10.5)).font_medium().text_color(p.signal_soft_fg).child("Run Now")),
                                                                     )
                                                                     .child(self.render_toggle_switch(
                                                                         ElementId::Name(SharedString::from(format!("auto-tog-{}", job.id))),
                                                                         format!("Toggle automation {job_name}"),
                                                                         job.enabled,
                                                                         cx.listener(move |this, _, _, cx| {
-                                                                            if !crate::ui::a11y::settings_controls_interactive(
-                                                                                this.settings_open,
-                                                                                this.theme_studio.open,
-                                                                            ) {
+                                                                            if !crate::ui::a11y::settings_controls_interactive(this.settings_open) {
                                                                                 return;
                                                                             }
                                                                             cx.stop_propagation();
@@ -21396,14 +21356,11 @@ impl MuApp {
                                                                         )
                                                                         .px(px(5.))
                                                                         .cursor_pointer()
-                                                                        .text_size(px(12.))
+                                                                        .text_size(crate::ui::theme::ts(12.))
                                                                         .text_color(p.ink_3)
                                                                         .rounded(crate::ui::palette::corner(4.)).hover(|s| s.bg(p.hover))
                                                                         .on_click(cx.listener(move |this, _, _, cx| {
-                                                                            if !crate::ui::a11y::settings_controls_interactive(
-                                                                                this.settings_open,
-                                                                                this.theme_studio.open,
-                                                                            ) {
+                                                                            if !crate::ui::a11y::settings_controls_interactive(this.settings_open) {
                                                                                 return;
                                                                             }
                                                                             cx.stop_propagation();
@@ -21461,14 +21418,14 @@ impl MuApp {
                                                                     .gap_0p5()
                                                                     .child(
                                                                         div()
-                                                                            .text_size(px(12.5))
+                                                                            .text_size(crate::ui::theme::ts(12.5))
                                                                             .font_medium()
                                                                             .text_color(p.ink_1)
                                                                             .child(sr.title_el(&p)),
                                                                     )
                                                                     .child(
                                                                         div()
-                                                                            .text_size(px(11.))
+                                                                            .text_size(crate::ui::theme::ts(11.))
                                                                             .text_color(p.ink_3)
                                                                             .child(search_text(&self.remote_desc(), &sr.m.desc_ranges, &p)),
                                                                     )
@@ -21479,10 +21436,7 @@ impl MuApp {
                                                                 "Enable Remote Mobile Access",
                                                                 enabled,
                                                                 cx.listener(|this, _, _, cx| {
-                                                                    if !crate::ui::a11y::settings_controls_interactive(
-                                                                        this.settings_open,
-                                                                        this.theme_studio.open,
-                                                                    ) {
+                                                                    if !crate::ui::a11y::settings_controls_interactive(this.settings_open) {
                                                                         return;
                                                                     }
                                                                     cx.stop_propagation();
@@ -21497,7 +21451,7 @@ impl MuApp {
                                                                 .p_2p5()
                                                                 .rounded(crate::ui::palette::corner(6.))
                                                                 .bg(p.diff_del_bg)
-                                                                .text_size(px(11.5))
+                                                                .text_size(crate::ui::theme::ts(11.5))
                                                                 .text_color(p.diff_del_fg)
                                                                 .child(err),
                                                         )
@@ -21526,7 +21480,7 @@ impl MuApp {
                                                                         .flex()
                                                                         .items_center()
                                                                         .justify_center()
-                                                                        .text_size(px(11.))
+                                                                        .text_size(crate::ui::theme::ts(11.))
                                                                         .text_color(p.ink_3)
                                                                         .child("Generating QR…")
                                                                         .into_any_element()
@@ -21540,14 +21494,14 @@ impl MuApp {
                                                                         .gap_2()
                                                                         .child(
                                                                             div()
-                                                                                .text_size(px(12.))
+                                                                                .text_size(crate::ui::theme::ts(12.))
                                                                                 .font_medium()
                                                                                 .text_color(p.ink_1)
                                                                                 .child("2. Pair your phone"),
                                                                         )
                                                                         .child(
                                                                             div()
-                                                                                .text_size(px(11.))
+                                                                                .text_size(crate::ui::theme::ts(11.))
                                                                                 .text_color(p.ink_3)
                                                                                 .child("Scan this QR code in Mu Mobile, or copy the pairing ticket. After pairing, your phone authenticates directly via its Ed25519 Iroh key."),
                                                                         )
@@ -21558,21 +21512,21 @@ impl MuApp {
                                                                                 .gap_0p5()
                                                                                 .child(
                                                                                     div()
-                                                                                        .text_size(px(11.))
+                                                                                        .text_size(crate::ui::theme::ts(11.))
                                                                                         .font_medium()
                                                                                         .text_color(p.ink_2)
                                                                                         .child(code_line.clone()),
                                                                                 )
                                                                                 .child(
                                                                                     div()
-                                                                                        .text_size(px(10.5))
+                                                                                        .text_size(crate::ui::theme::ts(10.5))
                                                                                         .text_color(p.ink_3)
                                                                                         .child("Each code works once and for 5 minutes."),
                                                                                 ),
                                                                         )
                                                                         .child(
                                                                             div()
-                                                                                .text_size(px(10.))
+                                                                                .text_size(crate::ui::theme::ts(10.))
                                                                                 .text_color(p.ink_3)
                                                                                 .truncate()
                                                                                 .child(format!("Node ID: {}", st.endpoint_id)),
@@ -21592,17 +21546,15 @@ impl MuApp {
                                                                                     .px(px(10.))
                                                                                     .py(px(4.5))
                                                                                     .rounded(crate::ui::palette::corner(6.))
-                                                                                    .bg(p.signal)
-                                                                                    .text_size(px(11.))
+                                                                                    .bg(p.ui.accent)
+                                                                                    .map(crate::ui::theme::button)
+                                                                                    .text_size(crate::ui::theme::ts(11.))
                                                                                     .font_medium()
-                                                                                    .text_color(p.signal_fg)
+                                                                                    .text_color(p.ui.accent_fg)
                                                                                     .cursor_pointer()
                                                                                     .hover(|s| s.opacity(0.9))
                                                                                     .on_click(cx.listener(move |this, _, _, cx| {
-                                                                                        if !crate::ui::a11y::settings_controls_interactive(
-                                                                                            this.settings_open,
-                                                                                            this.theme_studio.open,
-                                                                                        ) {
+                                                                                        if !crate::ui::a11y::settings_controls_interactive(this.settings_open) {
                                                                                             return;
                                                                                         }
                                                                                         cx.stop_propagation();
@@ -21627,15 +21579,12 @@ impl MuApp {
                                                                                     .bg(p.bg_2)
                                                                                     .border_1()
                                                                                     .border_color(p.line_strong)
-                                                                                    .text_size(px(11.))
+                                                                                    .text_size(crate::ui::theme::ts(11.))
                                                                                     .text_color(p.ink_2)
                                                                                     .cursor_pointer()
                                                                                     .hover(|s| s.bg(p.hover))
                                                                                     .on_click(cx.listener(|this, _, _, cx| {
-                                                                                        if !crate::ui::a11y::settings_controls_interactive(
-                                                                                            this.settings_open,
-                                                                                            this.theme_studio.open,
-                                                                                        ) {
+                                                                                        if !crate::ui::a11y::settings_controls_interactive(this.settings_open) {
                                                                                             return;
                                                                                         }
                                                                                         cx.stop_propagation();
@@ -21659,7 +21608,7 @@ impl MuApp {
                                                             .gap_1p5()
                                                             .child(
                                                                 div()
-                                                                    .text_size(px(11.))
+                                                                    .text_size(crate::ui::theme::ts(11.))
                                                                     .font_medium()
                                                                     .text_color(p.ink_3)
                                                                     .child(format!("PAIRED DEVICES ({})", st.paired_devices.len())),
@@ -21667,7 +21616,7 @@ impl MuApp {
                                                             .when(st.paired_devices.is_empty(), |d| {
                                                                 d.child(
                                                                     div()
-                                                                        .text_size(px(11.5))
+                                                                        .text_size(crate::ui::theme::ts(11.5))
                                                                         .text_color(p.ink_3)
                                                                         .child("No paired mobile devices yet."),
                                                                 )
@@ -21709,19 +21658,19 @@ impl MuApp {
                                                                             )
                                                                             .child(
                                                                                 div()
-                                                                                    .text_size(px(12.))
+                                                                                    .text_size(crate::ui::theme::ts(12.))
                                                                                     .text_color(p.ink_1)
                                                                                     .child(dev.name),
                                                                             )
                                                                             .child(
                                                                                 div()
-                                                                                    .text_size(px(10.5))
+                                                                                    .text_size(crate::ui::theme::ts(10.5))
                                                                                     .text_color(p.ink_3)
                                                                                     .child(format!("{short_id}…")),
                                                                             )
                                                                             .child(
                                                                                 div()
-                                                                                    .text_size(px(10.5))
+                                                                                    .text_size(crate::ui::theme::ts(10.5))
                                                                                     .text_color(p.ink_3)
                                                                                     .child(last_seen),
                                                                             ),
@@ -21737,15 +21686,12 @@ impl MuApp {
                                                                         .py(px(2.5))
                                                                         .rounded(crate::ui::palette::corner(5.))
                                                                         .bg(p.bg_2)
-                                                                        .text_size(px(11.))
+                                                                        .text_size(crate::ui::theme::ts(11.))
                                                                         .text_color(p.diff_del_fg)
                                                                         .cursor_pointer()
                                                                         .hover(|s| s.bg(p.hover))
                                                                         .on_click(cx.listener(move |this, _, _, cx| {
-                                                                            if !crate::ui::a11y::settings_controls_interactive(
-                                                                                this.settings_open,
-                                                                                this.theme_studio.open,
-                                                                            ) {
+                                                                            if !crate::ui::a11y::settings_controls_interactive(this.settings_open) {
                                                                                 return;
                                                                             }
                                                                             cx.stop_propagation();
@@ -21787,8 +21733,8 @@ impl MuApp {
                                                                 .flex()
                                                                 .flex_col()
                                                                 .gap_0p5()
-                                                                .child(div().text_size(px(13.)).text_color(p.ink_1).child(sr.title_el(&p)))
-                                                                .child(div().text_size(px(12.)).text_color(p.ink_3).child(sr.desc_el(&p)))
+                                                                .child(div().text_size(crate::ui::theme::ts(13.)).text_color(p.ink_1).child(sr.title_el(&p)))
+                                                                .child(div().text_size(crate::ui::theme::ts(12.)).text_color(p.ink_3).child(sr.desc_el(&p)))
                                                                 .children(sr.hint_el(&p)),
                                                         )
                                                         .child(
@@ -21818,14 +21764,12 @@ impl MuApp {
                                                                     .px(px(10.))
                                                                     .py(px(5.))
                                                                     .when(i > 0, |el| el.border_l_1().border_color(p.line))
+                                                                    .map(|el| crate::ui::theme::segment(el, i, 4))
                                                                     .bg(seg_bg)
                                                                     .cursor_pointer()
                                                                     .hover(|s| s.bg(p.hover))
                                                                     .on_click(cx.listener(move |this, _, _, cx| {
-                                                                        if !crate::ui::a11y::settings_controls_interactive(
-                                                                            this.settings_open,
-                                                                            this.theme_studio.open,
-                                                                        ) {
+                                                                        if !crate::ui::a11y::settings_controls_interactive(this.settings_open) {
                                                                             return;
                                                                         }
                                                                         cx.stop_propagation();
@@ -21839,7 +21783,7 @@ impl MuApp {
                                                                     }))
                                                                     .child(
                                                                         div()
-                                                                            .text_size(px(12.))
+                                                                            .text_size(crate::ui::theme::ts(12.))
                                                                             .when(active, |el| el.font_medium())
                                                                             .text_color(seg_fg)
                                                                             .child(label),
@@ -21884,7 +21828,7 @@ impl MuApp {
                                                             .py_1()
                                                             .child(
                                                                 div()
-                                                                    .text_size(px(12.))
+                                                                    .text_size(crate::ui::theme::ts(12.))
                                                                     .text_color(p.ink_2)
                                                                     .child(hl(label)),
                                                             )
@@ -21896,7 +21840,7 @@ impl MuApp {
                                                                     .bg(p.bg_1)
                                                                     .border_1()
                                                                     .border_color(p.line)
-                                                                    .text_size(px(11.))
+                                                                    .text_size(crate::ui::theme::ts(11.))
                                                                     .text_color(p.ink_1)
                                                                     .child(hl(key)),
                                                             )
@@ -21917,19 +21861,19 @@ impl MuApp {
                                                     .gap_1p5()
                                                     .child(
                                                         div()
-                                                            .text_size(px(11.))
+                                                            .text_size(crate::ui::theme::ts(11.))
                                                             .text_color(p.ink_3)
                                                             .child(hl_desc(&format!("Config: {}", cfg_path))),
                                                     )
                                                     .child(
                                                         div()
-                                                            .text_size(px(11.))
+                                                            .text_size(crate::ui::theme::ts(11.))
                                                             .text_color(p.ink_3)
                                                             .child(hl_desc(&format!("Templates: {}", tpl_path))),
                                                     )
                                                     .child(
                                                         div()
-                                                            .text_size(px(11.))
+                                                            .text_size(crate::ui::theme::ts(11.))
                                                             .text_color(p.ink_3)
                                                             .child(hl_desc(&format!("Sessions: {}", sess_path))),
                                                     )
@@ -21949,7 +21893,7 @@ impl MuApp {
                                                                     .border_color(p.line)
                                                                     .cursor_pointer()
                                                                     .hover(|s| s.bg(p.hover))
-                                                                    .text_size(px(11.))
+                                                                    .text_size(crate::ui::theme::ts(11.))
                                                                     .text_color(p.ink_2)
                                                                     .on_click(cx.listener(|this, _, _, cx| this.open_config_folder(cx)))
                                                                     .child("Open config folder"),
@@ -21966,7 +21910,7 @@ impl MuApp {
                                                                         .border_color(p.line)
                                                                         .cursor_pointer()
                                                                         .hover(|s| s.bg(p.hover))
-                                                                        .text_size(px(11.))
+                                                                        .text_size(crate::ui::theme::ts(11.))
                                                                         .text_color(p.ink_2)
                                                                         .on_click(cx.listener(|this, _, _, cx| this.open_crash_log(cx)))
                                                                         .child("Open crash log"),
@@ -22032,6 +21976,7 @@ impl MuApp {
                     .bg(p.bg_1)
                     .border_1()
                     .border_color(p.line_strong)
+                    .map(|d| crate::ui::theme::skin(d, crate::ui::theme::tokens::Area::Dialogs))
                     .overflow_hidden()
                     .flex()
                     .flex_col()
@@ -22071,7 +22016,6 @@ impl MuApp {
         let p = self.palette();
         let interactive = crate::ui::a11y::settings_controls_interactive(
             self.settings_open || self.bots.open || self.setup.open,
-            self.theme_studio.open,
         );
         let elem_id: ElementId = id.into();
         let track_key = format!("{elem_id:?}");
@@ -22127,10 +22071,7 @@ impl MuApp {
         on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> AnyElement {
         let p = self.palette();
-        let interactive = crate::ui::a11y::settings_controls_interactive(
-            self.settings_open,
-            self.theme_studio.open,
-        );
+        let interactive = crate::ui::a11y::settings_controls_interactive(self.settings_open);
         let bool_state = match value_label {
             "On" | "Bypass ON" | "Visible" | "120Hz+" | "Display sync" => Some(true),
             "Off" | "Ask" | "Headless" | "60 FPS" => Some(false),
@@ -22164,7 +22105,7 @@ impl MuApp {
             })
             .child(
                 div()
-                    .text_size(px(12.))
+                    .text_size(crate::ui::theme::ts(12.))
                     .text_color(p.ink_1)
                     .child(value_label.to_string()),
             )
@@ -22184,8 +22125,8 @@ impl MuApp {
                     .flex()
                     .flex_col()
                     .gap_0p5()
-                    .child(div().text_size(px(13.)).text_color(p.ink_1).child(sr.title_el(&p)))
-                    .child(div().text_size(px(12.)).text_color(p.ink_3).child(sr.desc_el(&p)))
+                    .child(div().text_size(crate::ui::theme::ts(13.)).text_color(p.ink_1).child(sr.title_el(&p)))
+                    .child(div().text_size(crate::ui::theme::ts(12.)).text_color(p.ink_3).child(sr.desc_el(&p)))
                     .children(sr.hint_el(&p)),
             )
             .child(control)
@@ -22222,7 +22163,7 @@ impl MuApp {
                         div()
                             .flex_1()
                             .min_w_0()
-                            .text_size(px(13.))
+                            .text_size(crate::ui::theme::ts(13.))
                             .font_medium()
                             .text_color(p.ink_1)
                             .child(sr.title_el(&p)),
@@ -22230,7 +22171,7 @@ impl MuApp {
                     .child(
                         div()
                             .flex_shrink_0()
-                            .text_size(px(12.))
+                            .text_size(crate::ui::theme::ts(12.))
                             .text_color(if detected { p.diff_add_fg } else { p.ink_3 })
                             .child(if detected { "Detected" } else { "Not on PATH" }),
                     ),
@@ -22259,10 +22200,7 @@ impl MuApp {
             return None;
         }
         let p = self.palette();
-        let interactive = crate::ui::a11y::settings_controls_interactive(
-            self.settings_open,
-            self.theme_studio.open,
-        );
+        let interactive = crate::ui::a11y::settings_controls_interactive(self.settings_open);
         Some(div()
             .rounded(crate::ui::palette::corner(8.))
             .bg(p.bg_1)
@@ -22288,7 +22226,7 @@ impl MuApp {
                     })
                     .child(
                         div()
-                            .text_size(px(12.))
+                            .text_size(crate::ui::theme::ts(12.))
                             .font_medium()
                             .text_color(p.ink_2)
                             .child(title),
@@ -22319,11 +22257,12 @@ impl MuApp {
             .into_any_element())
     }
     fn render_terminal_drawer(&mut self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let _area = crate::ui::theme::enter(crate::ui::theme::tokens::Area::Terminal);
         if !self.terminal_open {
             return None;
         }
         let p = self.palette();
-        let code_font = self.config.appearance.code_font.clone();
+        let code_font = self.appearance().code_font.clone();
         let viewport_h: f32 = window.viewport_size().height.into();
         let drawer_h = if viewport_h.is_finite() && viewport_h > 0.0 {
             (viewport_h * 0.38).clamp(140.0, 225.0).round()
@@ -22346,7 +22285,7 @@ impl MuApp {
                 .px_3()
                 .py_2()
                 .font_family(code_font)
-                .text_size(px(11.5))
+                .text_size(crate::ui::theme::ts(11.5))
                 .text_color(p.ink_3)
                 .child("Persistent PowerShell — supports cd, env vars, and streaming dev servers.")
                 .into_any_element()
@@ -22375,7 +22314,7 @@ impl MuApp {
                                 .items_center()
                                 .whitespace_nowrap()
                                 .font_family(font_clone.clone())
-                                .text_size(px(11.5))
+                                .text_size(crate::ui::theme::ts(11.5))
                                 .text_color(fg)
                                 .child(row.text.clone()),
                         );
@@ -22428,6 +22367,8 @@ impl MuApp {
                 .bg(p.bg_0)
                 .border_t_1()
                 .border_color(p.line_strong)
+                .relative()
+                .map(|d| crate::ui::theme::skin(d, crate::ui::theme::tokens::Area::Terminal))
                 .flex()
                 .flex_col()
                 .child(
@@ -22438,6 +22379,7 @@ impl MuApp {
                         .bg(p.bg_1)
                         .border_b_1()
                         .border_color(p.line)
+                        .when_some(crate::ui::theme::inner_corner(crate::ui::theme::tokens::Area::Terminal, 0.), |d, r| d.rounded_t(r))
                         .flex()
                         .items_center()
                         .justify_between()
@@ -22490,7 +22432,7 @@ impl MuApp {
                                         )
                                         .child(
                                             div()
-                                                .text_size(px(11.))
+                                                .text_size(crate::ui::theme::ts(11.))
                                                 .text_color(if act { p.ink_1 } else { p.ink_3 })
                                                 .child(tab.state.title.clone()),
                                         )
@@ -22500,7 +22442,7 @@ impl MuApp {
                                                     .id(ElementId::Name(SharedString::from(format!(
                                                         "ttab-x-{ti}"
                                                     ))))
-                                                    .text_size(px(10.5))
+                                                    .text_size(crate::ui::theme::ts(10.5))
                                                     .text_color(p.ink_3)
                                                     .rounded(crate::ui::palette::corner(4.)).hover(|s| s.bg(p.hover))
                                                     .on_mouse_down(
@@ -22531,7 +22473,7 @@ impl MuApp {
                                                 this.add_terminal_tab(cx);
                                             }),
                                         )
-                                        .child(div().text_size(px(11.5)).text_color(p.ink_2).child("+")),
+                                        .child(div().text_size(crate::ui::theme::ts(11.5)).text_color(p.ink_2).child("+")),
                                 ),
                         )
                         .child(
@@ -22560,7 +22502,7 @@ impl MuApp {
                                             )
                                             .child(
                                                 div()
-                                                    .text_size(px(10.5))
+                                                    .text_size(crate::ui::theme::ts(10.5))
                                                     .font_medium()
                                                     .text_color(p.signal_soft_fg)
                                                     .child("Ctrl+C / Kill"),
@@ -22585,7 +22527,7 @@ impl MuApp {
                                         )
                                         .child(
                                             div()
-                                                .text_size(px(11.))
+                                                .text_size(crate::ui::theme::ts(11.))
                                                 .text_color(p.ink_2)
                                                 .child("External"),
                                         ),
@@ -22611,7 +22553,7 @@ impl MuApp {
                                         )
                                         .child(
                                             div()
-                                                .text_size(px(11.))
+                                                .text_size(crate::ui::theme::ts(11.))
                                                 .text_color(p.ink_3)
                                                 .child("Clear"),
                                         ),
@@ -22643,12 +22585,13 @@ impl MuApp {
                         .bg(p.bg_1)
                         .border_t_1()
                         .border_color(p.line)
+                        .when_some(crate::ui::theme::inner_corner(crate::ui::theme::tokens::Area::Terminal, 0.), |d, r| d.rounded_b(r))
                         .flex()
                         .items_center()
                         .gap_2()
                         .child(
                             div()
-                                .text_size(px(11.5))
+                                .text_size(crate::ui::theme::ts(11.5))
                                 .font_semibold()
                                 .text_color(p.signal)
                                 .child("PS>"),
@@ -22678,7 +22621,7 @@ impl MuApp {
                                 )
                                 .child(
                                     div()
-                                        .text_size(px(11.))
+                                        .text_size(crate::ui::theme::ts(11.))
                                         .text_color(p.ink_1)
                                         .child("Send"),
                                 ),
@@ -22688,6 +22631,7 @@ impl MuApp {
         )
     }
     fn render_live_view_drawer(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let _area = crate::ui::theme::enter(crate::ui::theme::tokens::Area::Inspector);
         let slide = self
             .layout
             .last_pane_slides
@@ -22731,6 +22675,8 @@ impl MuApp {
                 .bg(p.bg_1)
                 .border_l_1()
                 .border_color(p.line)
+                .relative()
+                .map(|d| crate::ui::theme::skin(d, crate::ui::theme::tokens::Area::Inspector))
                 .flex()
                 .flex_col()
                 .overflow_hidden()
@@ -22766,7 +22712,7 @@ impl MuApp {
                                 })
                                 .child(
                                     div()
-                                        .text_size(px(12.))
+                                        .text_size(crate::ui::theme::ts(12.))
                                         .font_medium()
                                         .text_color(p.ink_1)
                                         .child("Live View"),
@@ -22807,7 +22753,7 @@ impl MuApp {
                                                 )
                                                 .child(
                                                     div()
-                                                        .text_size(px(11.))
+                                                        .text_size(crate::ui::theme::ts(11.))
                                                         .when(active, |d| d.font_medium())
                                                         .text_color(if active { p.signal } else { p.ink_3 })
                                                         .child(m.label()),
@@ -22892,7 +22838,7 @@ impl MuApp {
                                         .px(px(9.))
                                         .py(px(4.))
                                         .rounded(crate::ui::palette::corner(5.))
-                                        .bg(p.ink_1)
+                                        .map(|d| crate::ui::theme::button(crate::ui::palette::main_fill(d, p)))
                                         .cursor_pointer()
                                         .hover(|s| s.opacity(0.9))
                                         .on_mouse_down(
@@ -22903,9 +22849,9 @@ impl MuApp {
                                         )
                                         .child(
                                             div()
-                                                .text_size(px(11.))
+                                                .text_size(crate::ui::theme::ts(11.))
                                                 .font_medium()
-                                                .text_color(p.bg_0)
+                                                .text_color(if p.ui.main.is_some() { p.ui.accent_fg } else { p.ui.base })
                                                 .child("Go"),
                                         ),
                                 ),
@@ -22919,7 +22865,7 @@ impl MuApp {
                                 .child(
                                     div()
                                         .min_w_0()
-                                        .text_size(px(11.))
+                                        .text_size(crate::ui::theme::ts(11.))
                                         .text_color(p.ink_3)
                                         .truncate()
                                         .child(title_str),
@@ -22962,7 +22908,7 @@ impl MuApp {
                                                 )
                                                 .child(
                                                     div()
-                                                        .text_size(px(10.5))
+                                                        .text_size(crate::ui::theme::ts(10.5))
                                                         .text_color(if headed { p.signal } else { p.ink_2 })
                                                         .child(if headed { "Window ON" } else { "Show Window" }),
                                                 ),
@@ -22984,7 +22930,7 @@ impl MuApp {
                                                         this.live_browser_send(json!({"action": "snapshot"}), cx);
                                                     }),
                                                 )
-                                                .child(div().text_size(px(10.5)).text_color(p.ink_2).child("Snap")),
+                                                .child(div().text_size(crate::ui::theme::ts(10.5)).text_color(p.ink_2).child("Snap")),
                                         ),
                                 ),
                         )
@@ -23010,7 +22956,7 @@ impl MuApp {
                                         .px(px(9.))
                                         .py(px(4.))
                                         .rounded(crate::ui::palette::corner(5.))
-                                        .bg(p.ink_1)
+                                        .map(|d| crate::ui::theme::button(crate::ui::palette::main_fill(d, p)))
                                         .cursor_pointer()
                                         .on_mouse_down(
                                             MouseButton::Left,
@@ -23020,9 +22966,9 @@ impl MuApp {
                                         )
                                         .child(
                                             div()
-                                                .text_size(px(11.))
+                                                .text_size(crate::ui::theme::ts(11.))
                                                 .font_medium()
-                                                .text_color(p.bg_0)
+                                                .text_color(if p.ui.main.is_some() { p.ui.accent_fg } else { p.ui.base })
                                                 .child("Capture Screen"),
                                         ),
                                 )
@@ -23045,7 +22991,7 @@ impl MuApp {
                                         )
                                         .child(
                                             div()
-                                                .text_size(px(11.))
+                                                .text_size(crate::ui::theme::ts(11.))
                                                 .text_color(if self.desktop_auto_refresh {
                                                     p.signal
                                                 } else {
@@ -23072,7 +23018,7 @@ impl MuApp {
                                 )
                                 .child(
                                     div()
-                                        .text_size(px(10.5))
+                                        .text_size(crate::ui::theme::ts(10.5))
                                         .font_medium()
                                         .text_color(if cu_on { p.signal } else { p.ink_2 })
                                         .child(if cu_on { "Control: ON" } else { "Control: OFF" }),
@@ -23170,7 +23116,7 @@ impl MuApp {
                                     )
                                     .child(
                                         div()
-                                            .text_size(px(12.))
+                                            .text_size(crate::ui::theme::ts(12.))
                                             .text_color(p.ink_3)
                                             .text_center()
                                             .child(if is_browser {
@@ -23216,7 +23162,7 @@ impl MuApp {
                                             }
                                         }),
                                     )
-                                    .child(div().text_size(px(10.5)).text_color(p.ink_1).child("Click")),
+                                    .child(div().text_size(crate::ui::theme::ts(10.5)).text_color(p.ink_1).child("Click")),
                             )
                             .child(
                                 div()
@@ -23238,7 +23184,7 @@ impl MuApp {
                                             }
                                         }),
                                     )
-                                    .child(div().text_size(px(10.5)).text_color(p.ink_1).child("Type")),
+                                    .child(div().text_size(crate::ui::theme::ts(10.5)).text_color(p.ink_1).child("Type")),
                             )
                             .child(
                                 div()
@@ -23257,7 +23203,7 @@ impl MuApp {
                                             this.live_browser_send(json!({"action": "scroll", "deltaY": -450}), cx);
                                         }),
                                     )
-                                    .child(div().text_size(px(10.5)).text_color(p.ink_2).child("↑")),
+                                    .child(div().text_size(crate::ui::theme::ts(10.5)).text_color(p.ink_2).child("↑")),
                             )
                             .child(
                                 div()
@@ -23276,7 +23222,7 @@ impl MuApp {
                                             this.live_browser_send(json!({"action": "scroll", "deltaY": 450}), cx);
                                         }),
                                     )
-                                    .child(div().text_size(px(10.5)).text_color(p.ink_2).child("↓")),
+                                    .child(div().text_size(crate::ui::theme::ts(10.5)).text_color(p.ink_2).child("↓")),
                             ),
                     )
                 })
@@ -23299,7 +23245,7 @@ impl MuApp {
                                     .justify_between()
                                     .child(
                                         div()
-                                            .text_size(px(11.))
+                                            .text_size(crate::ui::theme::ts(11.))
                                             .font_medium()
                                             .text_color(p.diff_del_fg)
                                             .child(format!("Console & Network Errors ({count})")),
@@ -23315,7 +23261,8 @@ impl MuApp {
                                                     .px(px(7.))
                                                     .py(px(2.))
                                                     .rounded(crate::ui::palette::corner(4.))
-                                                    .bg(p.signal)
+                                                    .bg(p.ui.accent)
+                                                    .map(crate::ui::theme::button)
                                                     .cursor_pointer()
                                                     .on_mouse_down(
                                                         MouseButton::Left,
@@ -23325,9 +23272,9 @@ impl MuApp {
                                                     )
                                                     .child(
                                                         div()
-                                                            .text_size(px(10.5))
+                                                            .text_size(crate::ui::theme::ts(10.5))
                                                             .font_medium()
-                                                            .text_color(p.signal_fg)
+                                                            .text_color(p.ui.accent_fg)
                                                             .child("Send to Agent"),
                                                     ),
                                             )
@@ -23336,7 +23283,7 @@ impl MuApp {
                                                     .id("lv-clr-errs")
                                                     .px(px(5.))
                                                     .cursor_pointer()
-                                                    .text_size(px(10.5))
+                                                    .text_size(crate::ui::theme::ts(10.5))
                                                     .text_color(p.ink_3)
                                                     .on_mouse_down(
                                                         MouseButton::Left,
@@ -23351,7 +23298,7 @@ impl MuApp {
                             )
                             .children(self.live_console_errors.iter().rev().take(4).map(|e| {
                                 div()
-                                    .text_size(px(10.5))
+                                    .text_size(crate::ui::theme::ts(10.5))
                                     .text_color(p.diff_del_fg)
                                     .truncate()
                                     .child(e.clone())
@@ -23374,7 +23321,7 @@ impl MuApp {
                             .gap_0p5()
                             .children(self.live_view_log.iter().rev().take(8).map(|item| {
                                 div()
-                                    .text_size(px(11.))
+                                    .text_size(crate::ui::theme::ts(11.))
                                     .text_color(if item.starts_with("! ") { p.diff_del_fg } else { p.ink_3 })
                                     .truncate()
                                     .child(item.clone())
@@ -23388,6 +23335,7 @@ impl MuApp {
         &self,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
+        let _area = crate::ui::theme::enter(crate::ui::theme::tokens::Area::NewSession);
         let vis = self.new_session_overlay.last_visuals();
         if !vis.visible {
             return None;
@@ -23420,7 +23368,7 @@ impl MuApp {
                                 .justify_between()
                                 .child(
                                     div()
-                                        .text_size(px(14.))
+                                        .text_size(crate::ui::theme::ts(14.))
                                         .font_semibold()
                                         .text_color(p.ink_1)
                                         .child("New Session"),
@@ -23447,7 +23395,7 @@ impl MuApp {
                                         cx.stop_propagation();
                                         this.close_overlays_with_window(window, cx);
                                     }))
-                                    .child(div().text_size(px(12.)).text_color(p.ink_3).child("Esc")),
+                                    .child(div().text_size(crate::ui::theme::ts(12.)).text_color(p.ink_3).child("Esc")),
                                 ),
                         )
                         .child(
@@ -23490,14 +23438,14 @@ impl MuApp {
                                     .gap_0p5()
                                     .child(
                                         div()
-                                            .text_size(px(13.))
+                                            .text_size(crate::ui::theme::ts(13.))
                                             .font_medium()
                                             .text_color(p.ink_1)
                                             .child("Select Folder…"),
                                     )
                                     .child(
                                         div()
-                                            .text_size(px(11.5))
+                                            .text_size(crate::ui::theme::ts(11.5))
                                             .text_color(p.ink_3)
                                             .child("Open Windows Explorer to choose a workspace"),
                                     ),
@@ -23544,14 +23492,14 @@ impl MuApp {
                                     .gap_0p5()
                                     .child(
                                         div()
-                                            .text_size(px(13.))
+                                            .text_size(crate::ui::theme::ts(13.))
                                             .font_medium()
                                             .text_color(p.ink_1)
                                             .child("No Folder"),
                                     )
                                     .child(
                                         div()
-                                            .text_size(px(11.5))
+                                            .text_size(crate::ui::theme::ts(11.5))
                                             .text_color(p.ink_3)
                                             .child("Start a clean scratch session without binding a repo"),
                                     ),
@@ -23599,14 +23547,14 @@ impl MuApp {
                                     .gap_0p5()
                                     .child(
                                         div()
-                                            .text_size(px(13.))
+                                            .text_size(crate::ui::theme::ts(13.))
                                             .font_medium()
                                             .text_color(p.ink_1)
                                             .child("Chat"),
                                     )
                                     .child(
                                         div()
-                                            .text_size(px(11.5))
+                                            .text_size(crate::ui::theme::ts(11.5))
                                             .text_color(p.ink_3)
                                             .child("Ask one model. It can't touch files or run commands"),
                                     ),
@@ -23639,7 +23587,7 @@ impl MuApp {
                                 }))
                                 .child(
                                     div()
-                                        .text_size(px(11.5))
+                                        .text_size(crate::ui::theme::ts(11.5))
                                         .text_color(p.ink_3)
                                         .child(format!("Or reuse current folder: {cur_name}")),
                                 ),
@@ -23681,6 +23629,8 @@ impl MuApp {
                     .bg(p.bg_1)
                     .border_1()
                     .border_color(p.line_strong)
+                    .overflow_hidden()
+                    .map(|d| crate::ui::theme::skin(d.children(crate::ui::theme::backdrop(crate::ui::theme::document::Place::NewSession)), crate::ui::theme::tokens::Area::NewSession))
                     .flex()
                     .flex_col()
                     .when(vis.interactive, |d| {
@@ -23691,6 +23641,7 @@ impl MuApp {
         Some(overlay.into_any_element())
     }
     fn render_files_drawer(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let _area = crate::ui::theme::enter(crate::ui::theme::tokens::Area::Inspector);
         if let Some((ix, since)) = self.preview_scroll_target.get() {
             self.preview_scroll.scroll_to_top_of_item(ix);
             if since.elapsed() > Duration::from_millis(500) {
@@ -23722,7 +23673,7 @@ impl MuApp {
         }
         let p = self.palette();
         let q = self.file_search_input.read(cx).value().trim().to_lowercase();
-        let code_font = self.config.appearance.code_font.clone();
+        let code_font = self.appearance().code_font.clone();
         let filtered: Vec<String> = self
             .workspace_file_cache
             .files
@@ -23739,6 +23690,8 @@ impl MuApp {
                 .bg(p.bg_1)
                 .border_l_1()
                 .border_color(p.line)
+                .relative()
+                .map(|d| crate::ui::theme::skin(d, crate::ui::theme::tokens::Area::Inspector))
                 .flex()
                 .flex_col()
                 .overflow_hidden()
@@ -23754,7 +23707,7 @@ impl MuApp {
                         .gap_2()
                         .child(
                             div()
-                                .text_size(px(12.))
+                                .text_size(crate::ui::theme::ts(12.))
                                 .font_medium()
                                 .text_color(p.ink_1)
                                 .child(format!("Files · {}", self.active_session().project_name())),
@@ -23836,7 +23789,7 @@ impl MuApp {
                                 );
                                 (rect, hl.container_cell(), hl.active_row_cell())
                             };
-                            let transparent = crate::ui::fluid_controls::transparent_of(p.hover);
+                            let transparent = crate::ui::palette::clear(p.hover);
                             let fluid = self.fluid_motion_active();
                             d.when(revealing, |d| {
                                 d.relative()
@@ -23920,7 +23873,7 @@ impl MuApp {
                                             })
                                             .child(
                                                 div()
-                                                    .text_size(px(11.5))
+                                                    .text_size(crate::ui::theme::ts(11.5))
                                                     .text_color(if active {
                                                         p.signal
                                                     } else {
@@ -23966,7 +23919,7 @@ impl MuApp {
                                     .child(
                                         div()
                                             .min_w_0()
-                                            .text_size(px(11.))
+                                            .text_size(crate::ui::theme::ts(11.))
                                             .font_medium()
                                             .text_color(preview_hdr.title_color)
                                             .truncate()
@@ -24000,7 +23953,7 @@ impl MuApp {
                                             )
                                             .child(
                                                 div()
-                                                    .text_size(px(10.5))
+                                                    .text_size(crate::ui::theme::ts(10.5))
                                                     .font_medium()
                                                     .text_color(p.signal_soft_fg)
                                                     .child("@Mention"),
@@ -24028,7 +23981,7 @@ impl MuApp {
                                                 self.preview_file_line == Some(li as u32 + 1),
                                                 |d| d.bg(p.signal_soft),
                                             )
-                                            .text_size(px(11.))
+                                            .text_size(crate::ui::theme::ts(11.))
                                             .child(
                                                 div()
                                                     .w(px(36.))
@@ -24099,6 +24052,7 @@ impl MuApp {
         right_sidebar_sig: u64,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
+        let _area = crate::ui::theme::enter(crate::ui::theme::tokens::Area::Inspector);
         let docked_slide = self.layout.last_pane_slides.map(|s| s.inspector);
         if let Some(slide) = docked_slide {
             if !slide.visible {
@@ -24158,6 +24112,7 @@ impl MuApp {
         sheet_only: bool,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
+        let _area = crate::ui::theme::enter(crate::ui::theme::tokens::Area::Inspector);
         // Docked inspector is driven by its per-frame `SidebarTrack`; overlay inspector keeps its
         // `PanelFrame` animation untouched.
         let docked_slide = (!overlay_mode)
@@ -24285,14 +24240,14 @@ impl MuApp {
                                                         .py(px(1.5))
                                                         .rounded(crate::ui::palette::corner(4.))
                                                         .bg(badge_bg)
-                                                        .text_size(px(10.))
+                                                        .text_size(crate::ui::theme::ts(10.))
                                                         .font_semibold()
                                                         .text_color(badge_fg)
                                                         .child(mono),
                                                 )
                                                 .child(
                                                     div()
-                                                        .text_size(px(13.))
+                                                        .text_size(crate::ui::theme::ts(13.))
                                                         .font_semibold()
                                                         .text_color(p.ink_1)
                                                         .truncate()
@@ -24343,7 +24298,7 @@ impl MuApp {
                                                         .items_center()
                                                         .cursor_pointer()
                                                         .hover(|s| s.bg(p.hover))
-                                                        .active(|s| s.opacity(0.76))
+                                                        .active(|s| crate::ui::theme::press(s, 0.76))
                                                         .on_mouse_down(
                                                             MouseButton::Left,
                                                             cx.listener(|this, _, _, cx| {
@@ -24352,7 +24307,7 @@ impl MuApp {
                                                         )
                                                         .child(
                                                             div()
-                                                                .text_size(px(10.5))
+                                                                .text_size(crate::ui::theme::ts(10.5))
                                                                 .text_color(p.ink_2)
                                                                 .child("IDE"),
                                                         ),
@@ -24422,7 +24377,7 @@ impl MuApp {
                                                 )
                                                 .child(
                                                     div()
-                                                        .text_size(px(11.5))
+                                                        .text_size(crate::ui::theme::ts(11.5))
                                                         .text_color(p.ink_2)
                                                         .truncate()
                                                         .child(branch),
@@ -24430,7 +24385,7 @@ impl MuApp {
                                         )
                                         .child(
                                             div()
-                                                .text_size(px(10.))
+                                                .text_size(crate::ui::theme::ts(10.))
                                                 .text_color(p.ink_3)
                                                 .child("branch"),
                                         ),
@@ -24466,7 +24421,7 @@ impl MuApp {
                                                     .flex()
                                                     .items_center()
                                                     .gap_1()
-                                                    .text_size(px(11.))
+                                                    .text_size(crate::ui::theme::ts(11.))
                                                     .child(
                                                         div()
                                                             .text_color(p.diff_add_fg)
@@ -24583,7 +24538,7 @@ impl MuApp {
                                         ))
                                         .child(
                                             div()
-                                                .text_size(px(11.))
+                                                .text_size(crate::ui::theme::ts(11.))
                                                 .text_color(if ac_reached {
                                                     p.signal
                                                 } else {
@@ -24640,6 +24595,8 @@ impl MuApp {
             .bg(p.bg_0)
             .border_1()
             .border_color(p.line_strong)
+            .relative()
+            .map(|d| crate::ui::theme::skin(d, crate::ui::theme::tokens::Area::Inspector))
             // A closing inspector must not keep swallowing clicks meant for what is beneath it.
             .when(!is_closing, |d| {
                 d.occlude().on_mouse_down(MouseButton::Left, |_, _, cx| {
@@ -24743,6 +24700,7 @@ impl MuApp {
             let motion = self.motion();
             let closing = frame.closing;
             let dur = motion.drawer_duration();
+            let _area = crate::ui::theme::enter(crate::ui::theme::tokens::Area::Sidebar);
             let mut p = self.palette();
             p.bg_0 = p.panel_bg;
             let animate = !dur.is_zero() && !frame.settled;
@@ -24768,6 +24726,7 @@ impl MuApp {
                     crate::ui::layout::PaneSide::Sessions,
                     if closing { 0.0 } else { 1.0 },
                 ))
+                .map(|d| crate::ui::theme::skin(d.children(crate::ui::theme::backdrop(crate::ui::theme::document::Place::Sidebar)), crate::ui::theme::tokens::Area::Sidebar))
                 .when(!closing, |d| {
                     d.occlude().on_mouse_down(MouseButton::Left, |_, _, cx| {
                         cx.stop_propagation();
@@ -24831,7 +24790,7 @@ impl MuApp {
             }
         }))
         .child(svg().path("icons/triangle-alert.svg").size(px(12.)).flex_shrink_0().text_color(p.warn_fg))
-        .child(div().flex_1().min_w_0().truncate().text_size(px(11.)).text_color(p.ink_1).child(headline))
+        .child(div().flex_1().min_w_0().truncate().text_size(crate::ui::theme::ts(11.)).text_color(p.ink_1).child(headline))
         .child(
             svg()
                 .path(if open { "icons/chevron-down.svg" } else { "icons/chevron-right.svg" })
@@ -24854,7 +24813,7 @@ impl MuApp {
                             div()
                                 .flex()
                                 .justify_between()
-                                .text_size(px(10.5))
+                                .text_size(crate::ui::theme::ts(10.5))
                                 .child(div().text_color(p.ink_3).child(label))
                                 .child(div().text_color(p.ink_2).child(value.to_string()))
                         };
@@ -24862,11 +24821,11 @@ impl MuApp {
                             .flex()
                             .flex_col()
                             .gap(px(2.))
-                            .child(div().text_size(px(10.5)).text_color(p.ink_2).child(format!("{name}, {} limit", a.limit)))
+                            .child(div().text_size(crate::ui::theme::ts(10.5)).text_color(p.ink_2).child(format!("{name}, {} limit", a.limit)))
                             .child(line("Runs out", &a.runs_out))
                             .child(line("Resets", &a.resets))
                     }))
-                    .child(div().text_size(px(10.)).text_color(p.ink_3).child("If you keep going at this pace.")),
+                    .child(div().text_size(crate::ui::theme::ts(10.)).text_color(p.ink_3).child("If you keep going at this pace.")),
             )
         })
     }
@@ -24929,7 +24888,7 @@ impl MuApp {
                         .gap_1()
                         .child(
                             div()
-                                .text_size(px(10.))
+                                .text_size(crate::ui::theme::ts(10.))
                                 .text_color(p.ink_3)
                                 .child(label),
                         )
@@ -24940,7 +24899,7 @@ impl MuApp {
                                 .gap(px(3.))
                                 .child(
                                     div()
-                                        .text_size(px(10.5))
+                                        .text_size(crate::ui::theme::ts(10.5))
                                         .font_medium()
                                         .text_color(if high { p.signal } else { p.ink_1 })
                                         .child(pct_text),
@@ -24948,7 +24907,7 @@ impl MuApp {
                                 .when(!reset_lbl.is_empty(), |d| {
                                     d.child(
                                         div()
-                                            .text_size(px(9.5))
+                                            .text_size(crate::ui::theme::ts(9.5))
                                             .text_color(p.ink_3)
                                             .whitespace_nowrap()
                                             .child(reset_lbl),
@@ -25000,7 +24959,7 @@ impl MuApp {
                     .child(
                         crate::ui::a11y::a11y_button(
                             icon_button("refresh-quotas-btn", &p, 22., false, crate::ui::palette::corner(5.))
-                                .bg(transparent_of(p.hover)),
+                                .bg(crate::ui::palette::clear(p.hover)),
                             p.signal,
                             "Refresh usage limits",
                             !self.has_modal_overlay_open(),
@@ -25062,7 +25021,7 @@ impl MuApp {
                                             })
                                             .child(
                                                 div()
-                                                    .text_size(px(11.))
+                                                    .text_size(crate::ui::theme::ts(11.))
                                                     .font_medium()
                                                     .text_color(p.ink_2)
                                                     .child(name),
@@ -25071,7 +25030,7 @@ impl MuApp {
                                     .when_some(plan, |d, pl| {
                                         d.child(
                                             div()
-                                                .text_size(px(9.5))
+                                                .text_size(crate::ui::theme::ts(9.5))
                                                 .text_color(p.ink_3)
                                                 .child(pl.to_string()),
                                         )
@@ -25079,7 +25038,7 @@ impl MuApp {
                                     .when(q.is_none() && prov == Provider::Anthropic, |d| {
                                         d.child(
                                             div()
-                                                .text_size(px(9.5))
+                                                .text_size(crate::ui::theme::ts(9.5))
                                                 .text_color(p.ink_3)
                                                 .child("syncs on turn"),
                                         )
@@ -25087,7 +25046,7 @@ impl MuApp {
                             )
                             .child(if gemini_ultra && prov == Provider::Google {
                                 div()
-                                    .text_size(px(9.5))
+                                    .text_size(crate::ui::theme::ts(9.5))
                                     .text_color(p.ink_3)
                                     .child("Google AI Ultra via Pi: separate monthly allowance (no meter yet)")
                                     .into_any_element()
@@ -25096,7 +25055,7 @@ impl MuApp {
                                 match q.map(|x| (x.weekly.as_ref(), x.monthly.as_ref())) {
                                     Some((None, Some(month))) => render_meter("30d", Some(month)),
                                     Some((None, None)) if plan == Some("Free") => div()
-                                        .text_size(px(9.5))
+                                        .text_size(crate::ui::theme::ts(9.5))
                                         .text_color(p.ink_3)
                                         .child("Small allowance per model over 24 hours (no meter)")
                                         .into_any_element(),
@@ -25124,9 +25083,11 @@ impl Render for MuApp {
         if self.setup.open {
             return self.render_setup(window, cx);
         }
+        self.sync_look(window, cx);
+        crate::ui::theme::begin_regions();
         window.set_smooth_wheel(crate::ui::transcript_nav::should_animate_scroll(
             self.reduced_motion,
-            self.config.appearance.animation_feel == AnimationFeel::Instant,
+            self.appearance().animation_feel == AnimationFeel::Instant,
         ));
         self.sync_composer_placeholder(window, cx);
         self.expire_status_notice(cx);
@@ -25157,6 +25118,8 @@ impl Render for MuApp {
         self.reconcile_suggestions_visibility(window, cx);
         self.reconcile_review_for_active_session(window, cx);
         self.reconcile_approval_arm_for_render();
+        // From here to the end of the frame the sample chat stands in for the open session.
+        self.sample_in();
         let review_stage = if self.review.is_open() {
             Some(self.render_changes_review_stage(window, cx))
         } else {
@@ -25326,7 +25289,7 @@ impl Render for MuApp {
             self.agent_setup_model_tracks.borrow_mut().clear();
         }
         let research_stage_w = (self.research_is_open() && !self.review.is_open()).then(|| {
-            let viewport_w: f32 = window.viewport_size().width.into();
+            let viewport_w: f32 = self.workspace_w(window);
             viewport_w - rail_slide.clip_w - content_left_pad - content_right_pad
         });
         let active_session_id = self.active_session().id.clone();
@@ -25381,14 +25344,13 @@ impl Render for MuApp {
             || self.new_session_overlay.last_visuals().visible
             || self.settings_overlay.last_visuals().visible
             || self.shortcuts_overlay.last_visuals().visible
-            || self.bots.overlay.last_visuals().visible
-            || self.theme_studio_overlay.last_visuals().visible;
+            || self.bots.overlay.last_visuals().visible;
         if pane_slides.any_animating || has_over_live_overlay {
             crate::ui::live_layer::paint_inline();
         }
         let inline_live = crate::ui::live_layer::is_inline();
         let frame_tick = self.cached_views.advance_frame_tick();
-        let viewport_w: f32 = window.viewport_size().width.into();
+        let viewport_w: f32 = self.workspace_w(window);
         self.cached_views.track_pointer(
             window.mouse_position(),
             viewport_w,
@@ -25532,6 +25494,17 @@ impl Render for MuApp {
                 if std::mem::take(&mut this.interceptor_key_consumed) {
                     return;
                 }
+                if this.studio.as_ref().is_some_and(|s| s.keeps_focus(window)) && !this.has_modal_overlay_open() {
+                    if let Some(backwards) = crate::ui::a11y::tab_navigation_direction(&ev.keystroke) {
+                        let scope = this.studio.as_ref().map(|s| s.focus_scope());
+                        if let Some(scope) = scope {
+                            crate::ui::a11y::cycle_focus_in_scope(&scope, backwards, window, cx);
+                        }
+                        window.prevent_default();
+                        cx.stop_propagation();
+                        return;
+                    }
+                }
                 if this.handle_agent_setup_key_down(ev, window, cx) {
                     return;
                 }
@@ -25549,7 +25522,7 @@ impl Render for MuApp {
                             window.prevent_default();
                             cx.stop_propagation();
                             return;
-                        } else if this.settings_open && !this.theme_studio.open {
+                        } else if this.settings_open {
                             crate::ui::a11y::cycle_focus_in_scope(
                                 &this.settings_focus_handle,
                                 backwards,
@@ -25603,7 +25576,8 @@ impl Render for MuApp {
                 }
             }))
             .on_key_down(cx.listener(Self::handle_review_key_down))
-            .capture_key_up(cx.listener(|this, ev: &gpui_kit::KeyUpEvent, _, _| {
+            .capture_key_up(cx.listener(|this, ev: &gpui_kit::KeyUpEvent, _, cx| {
+                this.studio_key_up(ev, cx);
                 this.handle_palette_key_up(&ev.keystroke);
             }))
             .on_action(cx.listener(|this, _: &ToggleSessions, _, cx| {
@@ -25711,8 +25685,7 @@ impl Render for MuApp {
             .relative()
             .size_full()
             .flex()
-            .flex_col()
-            .bg(p.bg_0)
+            .bg(p.ui.base)
             .text_color(p.ink_1)
             .when(self.is_dragging_pane_divider(), |d| {
                 d.cursor_col_resize()
@@ -25743,16 +25716,26 @@ impl Render for MuApp {
                     }
                     this.handle_pane_drag_up(ev, window, cx);
                 }),
-            )
+            );
+        let stage = div()
+            .id("mu-stage")
+            .relative()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .when(self.studio.is_none(), |d| d.overflow_hidden())
+            .flex()
+            .flex_col()
             .child(if self.editing_workdir {
-                self.render_top_bar(window, &pane_plan, cx).into_any_element()
+                div().w(window.viewport_size().width).flex_shrink_0().child(self.render_top_bar(window, &pane_plan, cx)).into_any_element()
             } else {
                 self.cached_views
                     .top_bar
                     .clone()
                     .cached_with_key(
+                        // Over the Studio too: the window's buttons stay in their corner.
                         StyleRefinement::default()
-                            .w_full()
+                            .w(window.viewport_size().width)
                             .h(px(40.))
                             .flex_shrink_0(),
                         top_bar_sig,
@@ -25889,10 +25872,12 @@ impl Render for MuApp {
             .when_some(self.render_shortcuts_overlay(cx), over_live)
             .when_some(self.render_bots_dialog(window, cx), over_live)
             .when_some(self.render_map_overlay(window, cx), over_live)
-            .when_some(self.render_theme_studio_overlay(window, cx), over_live)
             .when_some(self.render_pane_drag_overlay(cx), |d, el| d.child(el))
             // Not `over_live`: the large view covers what is under it and may hold a playing video.
-            .when_some(self.render_media_viewer(window, cx), |d, el| d.child(el));
+            .when_some(self.render_media_viewer(window, cx), |d, el| d.child(el))
+            .when_some(self.render_studio_shield(cx), over_live);
+        self.sample_out();
+        let root = root.children(crate::ui::theme::backdrop(crate::ui::theme::document::Place::App)).child(stage).when_some(self.render_studio(window, cx), over_live);
         if self.files_highlight.borrow().needs_frame(fluid_now, fluid_motion)
             || self.folds.borrow().is_animating(fluid_now, fluid_motion)
             || self.inspector_card_settle.is_animating(fluid_now, fluid_motion)
@@ -26025,6 +26010,7 @@ fn parse_question_items(params: &serde_json::Value) -> Vec<QuestionPromptItem> {
         // the label also marks the recommendation and is stripped from the answer text.
         let mut options = Vec::new();
         let mut descriptions = Vec::new();
+        let mut pictures = Vec::new();
         let mut recommended = None;
         for x in obj.get("options").and_then(|v| v.as_array()).into_iter().flatten() {
             let (raw, desc, flagged) = match x {
@@ -26045,6 +26031,10 @@ fn parse_question_items(params: &serde_json::Value) -> Vec<QuestionPromptItem> {
             }
             options.push(label);
             descriptions.push(desc.trim().to_string());
+            pictures.push(x.get("picture").and_then(|v| v.as_str()).unwrap_or("").trim().to_string());
+        }
+        if pictures.iter().all(String::is_empty) {
+            pictures.clear();
         }
         let multi_select = obj
             .get("multi_select")
@@ -26061,6 +26051,7 @@ fn parse_question_items(params: &serde_json::Value) -> Vec<QuestionPromptItem> {
             header,
             options,
             descriptions,
+            pictures,
             recommended,
             multi_select,
             // Enter accepts the recommendation on a single-choice question.

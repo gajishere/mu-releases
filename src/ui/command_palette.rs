@@ -62,6 +62,7 @@ pub enum PaletteAction {
     NewSession,
     NewChat,
     OpenSettings,
+    OpenThemeStudio,
     OpenConfigFolder,
     OpenCrashLog,
     QuitApp,
@@ -588,7 +589,7 @@ pub fn build_catalog(ctx: &PaletteCatalogContext<'_>) -> Vec<PaletteCommand> {
 
     // 1. Core workspace actions.
     let static_actions: [(&str, &str, Option<&str>, CommandIcon, bool, &[&str], PaletteAction);
-        31] = [
+        32] = [
         (
             "cmd:toggle-inspector",
             "Toggle Workspace Inspector",
@@ -777,6 +778,15 @@ pub fn build_catalog(ctx: &PaletteCatalogContext<'_>) -> Vec<PaletteCommand> {
             false,
             &["settings", "preferences", "config", "options"],
             PaletteAction::OpenSettings,
+        ),
+        (
+            "cmd:theme-studio",
+            "Open Theme Studio",
+            None,
+            CommandIcon::Settings,
+            false,
+            &["theme", "look", "background", "wallpaper", "colors", "font", "appearance"],
+            PaletteAction::OpenThemeStudio,
         ),
         (
             "cmd:open-config-folder",
@@ -1146,9 +1156,9 @@ pub fn build_catalog(ctx: &PaletteCatalogContext<'_>) -> Vec<PaletteCommand> {
     // 6. UI density presets.
     for density in UiDensity::all() {
         let subtitle = match density {
-            UiDensity::Compact => "Tighter spacing and slimmer rails",
+            UiDensity::Compact | UiDensity::Ultra => "Tighter spacing and slimmer rails",
             UiDensity::Default => "Balanced default spacing",
-            UiDensity::Relaxed => "Roomier spacing and wider rails",
+            UiDensity::Relaxed | UiDensity::Spacious => "Roomier spacing and wider rails",
         };
         push(PaletteCommand {
             id: format!("density:{}", density.label().to_lowercase()),
@@ -1491,16 +1501,16 @@ mod tests {
         let ctx = sample_context(&[], &appearance);
         let results = filter_commands(&ctx, "");
 
-        // 44 actions (40 static + 4 session-rail) + 5 built-in templates + 2 sessions + 4 themes and Custom + 7 accents + 3 densities + 2 motion
-        assert_eq!(results.len(), 44 + 5 + 2 + 5 + 7 + 3 + 2);
+        // 45 actions (41 static + 4 session-rail) + 5 built-in templates + 2 sessions + 4 themes and Custom + 7 accents + 3 densities + 2 motion
+        assert_eq!(results.len(), 45 + 5 + 2 + 5 + 7 + 3 + 2);
         assert_eq!(results[0].category, CommandCategory::Action);
-        assert_eq!(results[43].category, CommandCategory::Action);
-        assert_eq!(results[44].category, CommandCategory::Template);
-        assert_eq!(results[49].category, CommandCategory::Session);
-        assert_eq!(results[51].category, CommandCategory::Theme);
-        assert_eq!(results[56].category, CommandCategory::Accent);
-        assert_eq!(results[63].category, CommandCategory::Density);
-        assert_eq!(results[66].category, CommandCategory::Motion);
+        assert_eq!(results[44].category, CommandCategory::Action);
+        assert_eq!(results[45].category, CommandCategory::Template);
+        assert_eq!(results[50].category, CommandCategory::Session);
+        assert_eq!(results[52].category, CommandCategory::Theme);
+        assert_eq!(results[57].category, CommandCategory::Accent);
+        assert_eq!(results[64].category, CommandCategory::Density);
+        assert_eq!(results[67].category, CommandCategory::Motion);
 
         // Current markers match active session & appearance
         assert!(results.iter().any(|c| c.id == "session:sess-1" && c.is_current));

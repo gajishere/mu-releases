@@ -15,8 +15,8 @@ use super::MuApp;
 use super::panel_color::PanelColorFeedback;
 use crate::config::{AppearanceSettings, Surface};
 use crate::ui::a11y::{a11y_button, a11y_option};
-use crate::ui::palette::{OledPalette, apply_gpui_theme, corner, wants_light_text};
-use crate::ui::theme_studio::{HexParseError, RgbColor, parse_strict_hex_rgb};
+use crate::ui::palette::{OledPalette, corner, wants_light_text};
+use crate::ui::hex_color::{HexParseError, RgbColor, parse_strict_hex_rgb};
 
 /// Places to begin, dark ones first.
 const STARTERS: [(&str, u32); 8] = [
@@ -33,14 +33,14 @@ const STARTERS: [(&str, u32); 8] = [
 /// Hue (0 to 360), saturation and brightness (0 to 1): what the field and the bar show. Kept apart
 /// from the color itself, because black and grey have no hue to read back.
 #[derive(Debug, Clone, Copy, PartialEq)]
-struct Hsv {
-    h: f32,
-    s: f32,
-    v: f32,
+pub(super) struct Hsv {
+    pub(super) h: f32,
+    pub(super) s: f32,
+    pub(super) v: f32,
 }
 
 impl Hsv {
-    fn rgb(self) -> u32 {
+    pub(super) fn rgb(self) -> u32 {
         let f = |n: f32| {
             let k = (n + self.h / 60.) % 6.;
             let c = self.v - self.v * self.s * k.min(4. - k).clamp(0., 1.);
@@ -50,7 +50,7 @@ impl Hsv {
     }
 
     /// `self` moved to `color`. Hue and saturation stay where the color leaves them open.
-    fn moved_to(self, color: u32) -> Self {
+    pub(super) fn moved_to(self, color: u32) -> Self {
         let c = RgbColor::from_u32(color);
         let [r, g, b] = [c.r, c.g, c.b].map(|v| v as f32 / 255.);
         let (max, min) = (r.max(g).max(b), r.min(g).min(b));
@@ -145,7 +145,6 @@ impl MuApp {
         if let Surface::Custom(c) = surface {
             self.show_background(c, window, cx);
         }
-        apply_gpui_theme(&self.config.appearance, cx);
         let _ = self.save_config();
         cx.notify();
     }
@@ -159,7 +158,6 @@ impl MuApp {
     /// While a color is being picked: shown at once, saved a moment later.
     fn use_background(&mut self, color: u32, cx: &mut Context<Self>) {
         self.config.appearance.set_surface(Surface::Custom(color));
-        apply_gpui_theme(&self.config.appearance, cx);
         self.save_config_debounced(cx);
         cx.notify();
     }

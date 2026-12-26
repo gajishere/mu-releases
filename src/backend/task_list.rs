@@ -319,6 +319,14 @@ impl Slots {
         Some(Slot { slots: Arc::clone(self), role: role.to_string() })
     }
 
+    /// How many could start right now: in all, and of each role (`(name, its maximum)`).
+    pub fn free(&self, roles: &[(&str, usize)], all_max: usize) -> (usize, Vec<usize>) {
+        let busy = self.busy.lock().unwrap_or_else(|e| e.into_inner());
+        let all = all_max.max(1).saturating_sub(busy.values().sum());
+        let of = |(role, max): &(&str, usize)| (*max).max(1).saturating_sub(busy.get(*role).copied().unwrap_or(0)).min(all);
+        (all, roles.iter().map(of).collect())
+    }
+
     /// Changes whenever a worker gets free.
     pub fn watch(&self) -> watch::Receiver<u64> {
         self.changed.subscribe()
@@ -444,6 +452,8 @@ mod tests {
         let a = slots.take("a", 1, 3).unwrap();
         assert!(slots.take("a", 1, 3).is_none(), "the role's own limit");
         let _b = (slots.take("b", 5, 3).unwrap(), slots.take("b", 5, 3).unwrap());
+        assert_eq!(slots.free(&[("a", 2), ("c", 1)], 4), (1, vec![1, 1]));
+        assert_eq!(slots.free(&[("b", 5)], 3), (0, vec![0]));
         assert!(slots.take("c", 5, 3).is_none(), "the limit for all");
         let seen = slots.watch();
         drop(a);

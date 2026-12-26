@@ -150,6 +150,7 @@ impl MuApp {
     /// The active session's suggested tasks, above the composer. Out of the way while the agent
     /// waits for an answer or an approval.
     pub(super) fn render_side_tasks(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let _area = crate::ui::theme::enter(crate::ui::theme::tokens::Area::Workers);
         let sess = self.active_session();
         let mut tasks: Vec<(&SideTask, bool)> = sess.side_tasks.iter().map(|t| (t, false)).collect();
         for (_, at, t) in self.leaving_side_tasks.iter().filter(|(sid, ..)| *sid == sess.id) {

@@ -61,7 +61,6 @@ impl MuApp {
     pub(super) fn suggestions_blocked_by_overlay(&self) -> bool {
         self.palette_open
             || self.settings_open
-            || self.theme_studio.open
             || self.new_session_modal_open
             || self.review.is_open()
             || self.selected_node_id.is_some()
@@ -529,7 +528,7 @@ impl MuApp {
                     div()
                         .flex_1()
                         .min_w_0()
-                        .text_size(px(12.))
+                        .text_size(crate::ui::theme::ts(12.))
                         .text_color(p.ink_2)
                         .truncate()
                         .child("No folder selected"),
@@ -581,7 +580,7 @@ impl MuApp {
                     div()
                         .flex_1()
                         .min_w_0()
-                        .text_size(px(12.))
+                        .text_size(crate::ui::theme::ts(12.))
                         .text_color(p.ink_2)
                         .truncate()
                         .child(empty_msg),
@@ -650,7 +649,7 @@ impl MuApp {
                     )
                     .child(
                         div()
-                            .text_size(px(11.5))
+                            .text_size(crate::ui::theme::ts(11.5))
                             .font_semibold()
                             .text_color(p.ink_1)
                             .truncate()
@@ -660,7 +659,7 @@ impl MuApp {
             .child(
                 div()
                     .flex_shrink_0()
-                    .text_size(px(10.5))
+                    .text_size(crate::ui::theme::ts(10.5))
                     .text_color(p.ink_3)
                     .child(count_label),
             );
@@ -713,6 +712,7 @@ impl MuApp {
             .border_color(p.line_strong)
             .opacity(vis.opacity)
             .shadow(pop_shadow)
+            .map(|d| crate::ui::theme::skin(d, crate::ui::theme::tokens::Area::Menus))
             .overflow_hidden()
             .when(vis.interactive, |d| {
                 d.occlude()
@@ -803,7 +803,7 @@ impl MuApp {
             .when(interactive, |d| {
                 d.cursor_pointer()
                     .when(!is_selected && !fluid, |s| s.hover(move |h| h.bg(hover_bg)))
-                    .when(!fluid, |s| s.active(|a| a.opacity(0.84)))
+                    .when(!fluid, |s| s.active(|a| crate::ui::theme::press(a, 0.84)))
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |this, _, window, cx| {
@@ -834,7 +834,7 @@ impl MuApp {
                     )
                     .child(
                         div()
-                            .text_size(px(12.))
+                            .text_size(crate::ui::theme::ts(12.))
                             .when(is_selected, |d| d.font_medium())
                             .text_color(p.ink_1)
                             .when(secondary_label.is_some(), |d| d.flex_shrink_0())
@@ -849,7 +849,7 @@ impl MuApp {
                                 .py(px(1.))
                                 .rounded(px(3.))
                                 .bg(if is_selected { p.bg_2 } else { p.bg_0 })
-                                .text_size(px(9.5))
+                                .text_size(crate::ui::theme::ts(9.5))
                                 .text_color(if is_selected { p.ink_2 } else { p.ink_3 })
                                 .child(tag),
                         )
@@ -859,7 +859,7 @@ impl MuApp {
                             div()
                                 .flex_1()
                                 .min_w_0()
-                                .text_size(px(11.))
+                                .text_size(crate::ui::theme::ts(11.))
                                 .text_color(if is_selected { p.ink_2 } else { p.ink_3 })
                                 .truncate()
                                 .child(desc),
@@ -879,7 +879,7 @@ fn suggestion_footer_hint(p: &OledPalette, key: &str, label: &str) -> gpui_kit::
         .child(kbd_chip(p, key))
         .child(
             div()
-                .text_size(px(10.5))
+                .text_size(crate::ui::theme::ts(10.5))
                 .text_color(p.ink_3)
                 .child(label.to_string()),
         )

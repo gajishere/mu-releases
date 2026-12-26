@@ -172,6 +172,7 @@ impl MuApp {
         content_needed: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
+        let _area = crate::ui::theme::enter(crate::ui::theme::tokens::Area::Review);
         let entity = cx.entity();
         // The width decides how lines wrap, so the rows are made once the area has its size.
         container_query(move |area, window, cx| {
@@ -180,7 +181,7 @@ impl MuApp {
                 let empty = !content_needed || this.active_session().diffs.is_empty();
                 let content = if empty {
                     div()
-                        .text_size(px(12.))
+                        .text_size(crate::ui::theme::ts(12.))
                         .text_color(p.ink_3)
                         .child("Working tree clean. No staged or unstaged git changes detected.")
                         .into_any_element()
@@ -289,6 +290,7 @@ impl MuApp {
         shown: Vec<(usize, Range<usize>)>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let _area = crate::ui::theme::enter(crate::ui::theme::tokens::Area::Review);
         let p = self.palette();
         let sess = self.active_session();
         let diffs = &sess.diffs;
@@ -376,6 +378,7 @@ impl MuApp {
     /// Path, counts and the Stage / Discard buttons of one file. A click acts on the file that was
     /// drawn: the button keeps its path and content hash, never its place in the list.
     fn render_diff_file_header(&self, fi: usize, cx: &mut Context<Self>) -> AnyElement {
+        let _area = crate::ui::theme::enter(crate::ui::theme::tokens::Area::Review);
         let p = self.palette();
         let file: &FileDiff = &self.active_session().diffs[fi];
         let target =
@@ -415,7 +418,7 @@ impl MuApp {
                 })
                 .child(
                     div()
-                        .text_size(px(10.))
+                        .text_size(crate::ui::theme::ts(10.))
                         .text_color(p.ink_3)
                         .child("Stage"),
                 )
@@ -440,7 +443,7 @@ impl MuApp {
                 )
                 .child(
                     div()
-                        .text_size(px(10.))
+                        .text_size(crate::ui::theme::ts(10.))
                         .text_color(p.diff_add_fg)
                         .child("Stage"),
                 )
@@ -456,7 +459,7 @@ impl MuApp {
                 .opacity(0.45)
                 .child(
                     div()
-                        .text_size(px(10.))
+                        .text_size(crate::ui::theme::ts(10.))
                         .text_color(p.ink_3)
                         .child("Stage"),
                 )
@@ -477,7 +480,7 @@ impl MuApp {
                 })
                 .child(
                     div()
-                        .text_size(px(10.))
+                        .text_size(crate::ui::theme::ts(10.))
                         .text_color(p.ink_3)
                         .child("Discard"),
                 )
@@ -510,7 +513,7 @@ impl MuApp {
                 )
                 .child(
                     div()
-                        .text_size(px(10.))
+                        .text_size(crate::ui::theme::ts(10.))
                         .when(is_confirming_discard, |d| d.font_semibold())
                         .text_color(p.diff_del_fg)
                         .child(if is_confirming_discard {
@@ -531,7 +534,7 @@ impl MuApp {
                 .opacity(0.45)
                 .child(
                     div()
-                        .text_size(px(10.))
+                        .text_size(crate::ui::theme::ts(10.))
                         .text_color(p.ink_3)
                         .child("Discard"),
                 )
@@ -545,7 +548,7 @@ impl MuApp {
             .items_center()
             .justify_between()
             .gap_1()
-            .text_size(px(11.))
+            .text_size(crate::ui::theme::ts(11.))
             .child(
                 div()
                     .min_w_0()

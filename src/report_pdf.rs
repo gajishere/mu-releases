@@ -128,17 +128,17 @@ fn line_svg(c: &Chart) -> String {
 }
 
 /// Edge comes with Windows; Chrome and Chromium print the same way.
-fn browser() -> Option<PathBuf> {
+pub fn browser() -> Option<PathBuf> {
     #[cfg(windows)]
     for base in ["ProgramFiles(x86)", "ProgramFiles", "LOCALAPPDATA"] {
-        for exe in ["Microsoft/Edge/Application/msedge.exe", "Google/Chrome/Application/chrome.exe"] {
+        for exe in ["Microsoft/Edge/Application/msedge.exe", "Google/Chrome/Application/chrome.exe", "Chromium/Application/chrome.exe"] {
             if let Some(p) = std::env::var_os(base).map(|b| Path::new(&b).join(exe)).filter(|p| p.is_file()) {
                 return Some(p);
             }
         }
     }
     #[cfg(target_os = "macos")]
-    for app in ["Google Chrome", "Microsoft Edge"] {
+    for app in ["Google Chrome", "Microsoft Edge", "Chromium"] {
         let p = PathBuf::from(format!("/Applications/{app}.app/Contents/MacOS/{app}"));
         if p.is_file() {
             return Some(p);

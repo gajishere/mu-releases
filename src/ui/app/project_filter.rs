@@ -176,7 +176,7 @@ impl MuApp {
     }
 
     /// Shows a question card of mu's own on a session.
-    fn ask_from_mu(&mut self, sid: &str, question: serde_json::Value) -> tokio::sync::oneshot::Receiver<serde_json::Value> {
+    pub(super) fn ask_from_mu(&mut self, sid: &str, question: serde_json::Value) -> tokio::sync::oneshot::Receiver<serde_json::Value> {
         let (tx, rx) = tokio::sync::oneshot::channel();
         self.cancel_pending_question_for(sid);
         self.pending_questions.insert(
@@ -250,7 +250,7 @@ impl MuApp {
     }
 
     /// Starts the session's next turn with `text`, when none is running.
-    fn send_for_user(&mut self, sid: &str, text: String, badge: &str, cx: &mut Context<Self>) {
+    pub(super) fn send_for_user(&mut self, sid: &str, text: String, badge: &str, cx: &mut Context<Self>) {
         if self.block_while_running(sid, cx) {
             return;
         }
@@ -488,6 +488,7 @@ impl MuApp {
                 .border_1()
                 .border_color(p.line_strong)
                 .shadow(vec![shadow])
+                .map(|d| crate::ui::theme::skin(d, crate::ui::theme::tokens::Area::Menus))
                 .occlude()
                 .flex()
                 .flex_col()

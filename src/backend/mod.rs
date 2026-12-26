@@ -449,6 +449,10 @@ pub fn build_cli_command(bin: &str) -> Command {
         cmd.creation_flags(CREATE_NO_WINDOW);
     }
 
+    // For the scripts of the "Mu Design" add-on, whichever agent runs them.
+    if let Some(browser) = crate::mu_design::chrome_path() {
+        cmd.env("CHROME_PATH", browser);
+    }
     cmd.kill_on_drop(true);
     cmd
 }
@@ -470,6 +474,7 @@ pub fn kill_pid_tree_sync(pid: u32) {
             .args(["-9", &pid.to_string()])
             .output();
     }
+    crate::mu_design::sweep_soon();
 }
 
 /// Resolves as soon as `cancel_rx` becomes `true` (even if it was already `true` before entering
@@ -506,6 +511,7 @@ pub async fn kill_process_tree(child: &mut tokio::process::Child) {
     }
     let _ = child.kill().await;
     let _ = tokio::time::timeout(std::time::Duration::from_secs(2), child.wait()).await;
+    crate::mu_design::sweep_soon();
 }
 
 /// Asynchronously drains a child's stderr pipe so verbose stderr output can never fill the

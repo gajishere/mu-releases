@@ -544,11 +544,15 @@ class QuestionItem extends MuModel {
     this.descriptions = const <String>[],
     this.recommended,
     this.secret = false,
+    this.pictures = const <String>[],
   });
   final String question, header;
 
   /// [descriptions] goes with them one by one, or is empty.
   final List<String> options, descriptions;
+
+  /// One per option, '' for one without; empty when none has one.
+  final List<String> pictures;
   final bool multiSelect;
   final int? recommended;
 
@@ -556,7 +560,7 @@ class QuestionItem extends MuModel {
   final bool secret;
 
   @override
-  List<Object?> get props => [question, options, multiSelect, header, descriptions, recommended, secret];
+  List<Object?> get props => [question, options, multiSelect, header, descriptions, recommended, secret, pictures];
 }
 
 class Question extends MuModel {
@@ -580,6 +584,7 @@ class Question extends MuModel {
           descriptions: [for (final d in asList(i['descriptions'])) asStr(d)],
           recommended: i['recommended'] == null ? null : asInt(i['recommended']),
           secret: asBool(i['secret']),
+          pictures: [for (final p in asList(i['pictures'])) asStr(p)],
         ),
     ];
     if (items.isEmpty) return null;

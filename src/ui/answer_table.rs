@@ -14,13 +14,16 @@ use super::palette::OledPalette;
 pub fn style() -> TextViewStyle {
     let mut table = StyleRefinement::default();
     table.overflow.x = Some(Overflow::Scroll);
+    table.background = super::palette::table_wash();
     TextViewStyle { table, ..Default::default() }
 }
 
 /// `ink`: a view with its own style no longer takes the text color around it.
 pub fn with_tables(view: TextView, ink: Rgba, p: &OledPalette) -> TextView {
     let p = *p;
-    view.style(style()).text_color(ink).table_actions(move |table, window, cx| below(table, &p, window, cx))
+    // Styled headings come with a whole text style, tables included.
+    let view = if super::palette::headings_styled() { view } else { view.style(style()) };
+    view.text_color(ink).table_actions(move |table, window, cx| below(table, &p, window, cx))
 }
 
 /// The table as spreadsheets paste it: tabs between cells, quotes where a cell has a tab, line or quote.
@@ -63,7 +66,7 @@ fn below(table: &TableData, p: &OledPalette, window: &mut Window, cx: &mut App) 
                     .gap_1()
                     .cursor_pointer()
                     .hover(move |s| s.bg(hover))
-                    .active(|s| s.opacity(0.76))
+                    .active(|s| crate::ui::theme::press(s, 0.76))
                     .on_click(move |_, _, cx| {
                         cx.stop_propagation();
                         cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
@@ -82,7 +85,7 @@ fn below(table: &TableData, p: &OledPalette, window: &mut Window, cx: &mut App) 
                         .detach();
                     })
                     .child(svg().path(if done { "icons/check.svg" } else { "icons/copy.svg" }).size(px(11.5)).text_color(ink))
-                    .child(div().text_size(px(11.)).text_color(ink).child(if done { "Copied" } else { "Copy table" })),
+                    .child(div().text_size(crate::ui::theme::ts(11.)).text_color(ink).child(if done { "Copied" } else { "Copy table" })),
             ),
         )
         .into_any_element()

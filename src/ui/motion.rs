@@ -202,7 +202,51 @@ pub const FLUID_DIALOG_SLIDE_PX: f32 = 8.0;
 /// Easing curve shared by Fluid overlays (`cubic-bezier(0.16, 1.0, 0.3, 1.0)`),
 /// matching Motion Lab's `ScalarTrack` / micro-interaction curve.
 pub fn fluid_overlay_ease(t: f32) -> f32 {
-    cubic_bezier(0.16, 1.0, 0.3, 1.0)(t.clamp(0.0, 1.0))
+    eased(t, |t| cubic_bezier(0.16, 1.0, 0.3, 1.0)(t.clamp(0.0, 1.0)))
+}
+
+/// What a theme makes of the timing above, in percent, and its easing. 100, 100 and 0 are mu's own.
+static FEEL: [std::sync::atomic::AtomicU32; 3] =
+    [std::sync::atomic::AtomicU32::new(100), std::sync::atomic::AtomicU32::new(100), std::sync::atomic::AtomicU32::new(0)];
+
+pub fn set_feel(speed: f32, travel: f32, easing: &str) {
+    let easing = match easing {
+        "crisp" => 1,
+        "gentle" => 2,
+        "even" => 3,
+        _ => 0,
+    };
+    for (slot, v) in FEEL.iter().zip([(speed * 100.) as u32, (travel * 100.) as u32, easing]) {
+        slot.store(v, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+fn feel_part(i: usize) -> u32 {
+    FEEL[i].load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// How long transitions take compared with mu's own timing.
+pub fn speed() -> f32 {
+    feel_part(0) as f32 / 100.
+}
+
+pub fn travel() -> f32 {
+    feel_part(1) as f32 / 100.
+}
+
+/// A transition's duration in the theme's timing.
+pub fn ms(base: u64) -> Duration {
+    Duration::from_millis((base as f32 * speed()) as u64)
+}
+
+fn eased(t: f32, own: impl Fn(f32) -> f32) -> f32 {
+    let t = t.clamp(0., 1.);
+    match feel_part(2) {
+        1 => cubic_bezier(0.1, 1.0, 0.1, 1.0)(t),
+        2 => cubic_bezier(0.45, 0.05, 0.25, 1.0)(t),
+        3 => t,
+        _ => own(t),
+    }
 }
 
 /// Less aggressive ease-out curve dedicated to 500ms Fluid pane slides
@@ -366,7 +410,7 @@ impl MotionSpec {
     pub fn micro_duration(&self) -> Duration {
         match self.feel {
             AnimationFeel::Instant => Duration::ZERO,
-            AnimationFeel::Fluid => Duration::from_millis(160),
+            AnimationFeel::Fluid => ms(160),
         }
     }
 
@@ -375,8 +419,8 @@ impl MotionSpec {
     pub fn popover_duration(&self) -> Duration {
         match self.feel {
             AnimationFeel::Instant => Duration::ZERO,
-            _ if self.system_reduced => Duration::from_millis(110),
-            AnimationFeel::Fluid => Duration::from_millis(180),
+            _ if self.system_reduced => ms(110),
+            AnimationFeel::Fluid => ms(180),
         }
     }
 
@@ -385,7 +429,7 @@ impl MotionSpec {
         match self.feel {
             AnimationFeel::Instant => Duration::ZERO,
             _ if self.system_reduced => Duration::ZERO,
-            AnimationFeel::Fluid => Duration::from_millis(500),
+            AnimationFeel::Fluid => ms(500),
         }
     }
 
@@ -397,7 +441,7 @@ impl MotionSpec {
         move |t: f32| {
             let t = t.clamp(0.0, 1.0);
             if is_fluid {
-                fluid_pane_ease(t)
+                eased(t, fluid_pane_ease)
             } else {
                 standard(t)
             }
@@ -410,9 +454,9 @@ impl MotionSpec {
         if self.is_reduced() {
             0.0
         } else if self.is_fluid_family() {
-            6.0
+            6.0 * travel()
         } else {
-            4.0
+            4.0 * travel()
         }
     }
 
@@ -425,7 +469,7 @@ impl MotionSpec {
         if self.system_reduced {
             self.popover_duration()
         } else {
-            Duration::from_millis(FLUID_POPOVER_OPEN_MS)
+            ms(FLUID_POPOVER_OPEN_MS)
         }
     }
 
@@ -438,7 +482,7 @@ impl MotionSpec {
         if self.system_reduced {
             self.popover_duration()
         } else {
-            Duration::from_millis(FLUID_POPOVER_CLOSE_MS)
+            ms(FLUID_POPOVER_CLOSE_MS)
         }
     }
 
@@ -446,7 +490,7 @@ impl MotionSpec {
     /// non-Fluid feels).
     pub fn fluid_popover_slide_px(&self) -> f32 {
         if self.is_fluid_family() && !self.is_reduced() {
-            FLUID_POPOVER_SLIDE_PX
+            FLUID_POPOVER_SLIDE_PX * travel()
         } else {
             0.0
         }
@@ -461,7 +505,7 @@ impl MotionSpec {
         if self.system_reduced {
             self.popover_duration()
         } else {
-            Duration::from_millis(FLUID_PALETTE_OPEN_MS)
+            ms(FLUID_PALETTE_OPEN_MS)
         }
     }
 
@@ -474,7 +518,7 @@ impl MotionSpec {
         if self.system_reduced {
             self.popover_duration()
         } else {
-            Duration::from_millis(FLUID_PALETTE_CLOSE_MS)
+            ms(FLUID_PALETTE_CLOSE_MS)
         }
     }
 
@@ -482,7 +526,7 @@ impl MotionSpec {
     /// non-Fluid feels).
     pub fn fluid_palette_slide_px(&self) -> f32 {
         if self.is_fluid_family() && !self.is_reduced() {
-            FLUID_PALETTE_SLIDE_PX
+            FLUID_PALETTE_SLIDE_PX * travel()
         } else {
             0.0
         }
@@ -497,7 +541,7 @@ impl MotionSpec {
         if self.system_reduced {
             self.popover_duration()
         } else {
-            Duration::from_millis(FLUID_DIALOG_OPEN_MS)
+            ms(FLUID_DIALOG_OPEN_MS)
         }
     }
 
@@ -510,7 +554,7 @@ impl MotionSpec {
         if self.system_reduced {
             self.popover_duration()
         } else {
-            Duration::from_millis(FLUID_DIALOG_CLOSE_MS)
+            ms(FLUID_DIALOG_CLOSE_MS)
         }
     }
 
@@ -518,7 +562,7 @@ impl MotionSpec {
     /// non-Fluid feels).
     pub fn fluid_dialog_slide_px(&self) -> f32 {
         if self.is_fluid_family() && !self.is_reduced() {
-            FLUID_DIALOG_SLIDE_PX
+            FLUID_DIALOG_SLIDE_PX * travel()
         } else {
             0.0
         }
@@ -1121,16 +1165,23 @@ pub fn render_sliding_highlight(
         .rounded(px(radius_px))
         .bg(bg_color)
         .when_some(border_color, |d, bc| d.border_1().border_color(bc))
-        .child(
-            div()
-                .absolute()
-                .left(px(0.))
-                .top(px(bar_inset_y))
-                .bottom(px(bar_inset_y))
-                .w(px(2.5))
-                .rounded_r(px(2.))
-                .bg(accent_bar_color),
-        )
+        .map(|d| match crate::ui::theme::marker().as_deref() {
+            Some("fill") => d,
+            Some("outline") => d.border_1().border_color(accent_bar_color),
+            Some("dot") => {
+                d.child(div().absolute().left(px(3.)).top(px((r.height_px - 5.) / 2.)).size(px(5.)).rounded_full().bg(accent_bar_color))
+            }
+            _ => d.child(
+                div()
+                    .absolute()
+                    .left(px(0.))
+                    .top(px(bar_inset_y))
+                    .bottom(px(bar_inset_y))
+                    .w(px(2.5))
+                    .rounded_r(px(2.))
+                    .bg(accent_bar_color),
+            ),
+        })
 }
 
 #[cfg(test)]

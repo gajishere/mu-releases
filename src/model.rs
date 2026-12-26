@@ -1259,6 +1259,23 @@ impl LeadDuties {
         d
     }
 
+    /// The roles meant for how things look (named so, or labelled so in their brief), makers first.
+    pub fn visual_roles<'a>(stages: impl IntoIterator<Item = &'a AgentNode>) -> Vec<&'a AgentNode> {
+        let mut out: Vec<&AgentNode> = stages
+            .into_iter()
+            .filter(|n| {
+                let label = n.brief.split_once(':').map_or("", |(head, _)| head);
+                let text = format!("{} {label}", n.role).to_ascii_lowercase();
+                n.is_delegatable()
+                    && text
+                        .split(|c: char| !c.is_ascii_alphanumeric())
+                        .any(|w| matches!(w, "ui" | "ux") || ["visual", "design", "frontend"].iter().any(|v| w.starts_with(v)))
+            })
+            .collect();
+        out.sort_by_key(|n| n.kind != AgentRoleKind::Worker);
+        out
+    }
+
     /// No reviewer of any kind: checking the workers' changes is the Lead's job.
     pub fn lead_reviews(&self) -> bool {
         self.auto_review.is_empty() && self.review.is_empty()

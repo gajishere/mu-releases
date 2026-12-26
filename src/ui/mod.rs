@@ -25,5 +25,6 @@ pub mod review;
 pub mod session_tools;
 pub mod slash_commands;
 pub mod suggestions;
-pub mod theme_studio;
+pub mod theme;
+pub mod hex_color;
 pub mod transcript_nav;

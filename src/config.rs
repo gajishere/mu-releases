@@ -121,6 +121,11 @@ pub enum UiDensity {
     #[default]
     Default,
     Relaxed,
+    // Only a theme asks for these two; `config.toml` never holds them, as an older mu can't read them.
+    #[serde(skip)]
+    Ultra,
+    #[serde(skip)]
+    Spacious,
 }
 
 impl UiDensity {
@@ -133,6 +138,8 @@ impl UiDensity {
             UiDensity::Compact => "Compact",
             UiDensity::Default => "Default",
             UiDensity::Relaxed => "Relaxed",
+            UiDensity::Ultra => "Ultra compact",
+            UiDensity::Spacious => "Spacious",
         }
     }
 
@@ -141,6 +148,8 @@ impl UiDensity {
             UiDensity::Compact => 246.0,
             UiDensity::Default => 268.0,
             UiDensity::Relaxed => 294.0,
+            UiDensity::Ultra => 232.0,
+            UiDensity::Spacious => 320.0,
         }
     }
 }
@@ -857,6 +866,14 @@ pub struct MuConfig {
     pub orchestration: OrchestrationSettings,
     pub safety: SafetySettings,
     pub remote: RemoteSettings,
+    pub addons: AddonSettings,
+}
+
+/// Optional parts that ship with mu and are off until the user turns them on.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AddonSettings {
+    pub mu_design: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -1007,6 +1024,7 @@ impl MuConfig {
             },
             remote: RemoteSettings::default(),
             desktop: DesktopSettings::default(),
+            addons: AddonSettings::default(),
         }
     }
 
@@ -1262,6 +1280,10 @@ impl MuConfig {
             .or_else(|| std::env::var_os("HOME"))
             .map(PathBuf::from);
 
+        // First, so a skill of the user's own with the same name wins.
+        if crate::mu_design::is_on() {
+            roots.push((crate::mu_design::skills_root(), "mu"));
+        }
         if let Some(h) = home {
             roots.push((h.join(".claude").join("skills"), "claude"));
             roots.push((h.join(".agents").join("skills"), "agents"));
@@ -1295,11 +1317,13 @@ impl MuConfig {
         // Workspace skills scanned last override globals, so iterate in reverse or deduplicate by name keeping last
         let mut ordered = Vec::new();
         for (root, source) in roots {
-            let Ok(rd) = fs::read_dir(&root) else {
-                continue;
+            // mu's own root is the skill itself; the others hold one folder per skill.
+            let folders: Vec<PathBuf> = if source == "mu" {
+                vec![root]
+            } else {
+                fs::read_dir(&root).into_iter().flatten().flatten().map(|e| e.path()).collect()
             };
-            for entry in rd.flatten() {
-                let p = entry.path();
+            for p in folders {
                 if p.is_dir() {
                     let skill_md = p.join("SKILL.md");
                     if skill_md.is_file() {

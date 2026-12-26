@@ -153,7 +153,7 @@ impl FluidScalarTrack {
         self.from = current;
         self.target = clamped;
         // Exact `duration_ms` on full 0<->1 travel; proportionally tighter on mid-flight reversal.
-        self.duration_ms = duration_ms * (0.45 + 0.55 * distance);
+        self.duration_ms = duration_ms * crate::ui::motion::speed() * (0.45 + 0.55 * distance);
         self.start = Some(now);
     }
 
@@ -515,6 +515,10 @@ pub struct SendStopMorphVisuals {
 /// Computes Send-to-Stop button morph and empty->ready Send color visuals while keeping
 /// production colours and 28×28 geometry.
 /// For non-Fluid or reduced motion, returns the exact static production Send or Stop appearance.
+fn send_ink(p: &OledPalette) -> Rgba {
+    if p.ui.main.is_some() { p.ui.accent_fg } else { p.ui.base }
+}
+
 pub fn compute_send_stop_morph_visuals(
     p: &OledPalette,
     working_t: f32,
@@ -537,7 +541,7 @@ pub fn compute_send_stop_morph_visuals(
                 corner_radius_px: SEND_CORNER_RADIUS_PX,
                 icon_scale: 1.0,
                 bg_color: p.ink_1,
-                icon_color: p.bg_0,
+                icon_color: send_ink(p),
             }
         };
     }
@@ -548,7 +552,7 @@ pub fn compute_send_stop_morph_visuals(
         SEND_CORNER_RADIUS_PX + (STOP_CORNER_RADIUS_PX - SEND_CORNER_RADIUS_PX) * w;
     let icon_scale = 1.0 - 0.18 * (1.0 - (2.0 * w - 1.0).abs());
     let send_bg = lerp_rgba(p.bg_2, p.ink_1, r);
-    let send_icon = lerp_rgba(p.ink_3, p.bg_0, r);
+    let send_icon = lerp_rgba(p.ink_3, send_ink(p), r);
     SendStopMorphVisuals {
         show_stop_icon,
         corner_radius_px,
@@ -816,7 +820,7 @@ mod tests {
         assert_eq!(vis_send.corner_radius_px, SEND_CORNER_RADIUS_PX);
         assert_eq!(vis_send.icon_scale, 1.0);
         assert_eq!(vis_send.bg_color, p.ink_1);
-        assert_eq!(vis_send.icon_color, p.bg_0);
+        assert_eq!(vis_send.icon_color, send_ink(&p));
 
         let vis_half = compute_send_stop_morph_visuals(&p, 0.5, 1.0, true, fluid);
         assert!(vis_half.show_stop_icon);

@@ -119,7 +119,7 @@ impl ScalarTrack {
         let distance = (clamped - current).abs().clamp(0.0, 1.0);
         self.from = current;
         self.target = clamped;
-        self.duration_ms = duration_ms * (0.45 + 0.55 * distance);
+        self.duration_ms = duration_ms * crate::ui::motion::speed() * (0.45 + 0.55 * distance);
         self.start = Some(now);
     }
 
@@ -142,7 +142,7 @@ impl ScalarTrack {
         }
         self.from = from;
         self.target = target;
-        self.duration_ms = duration_ms;
+        self.duration_ms = duration_ms * crate::ui::motion::speed();
         self.start = Some(now);
     }
 

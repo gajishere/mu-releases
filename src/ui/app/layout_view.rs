@@ -23,7 +23,7 @@ pub(super) const FOCUS_NOTICE: &str = "Focus mode: Esc to exit";
 
 impl MuApp {
     pub(super) fn density_metrics(&self) -> LayoutDensityMetrics {
-        LayoutDensityMetrics::for_density(self.config.appearance.density)
+        LayoutDensityMetrics::for_density(self.appearance().density)
     }
 
     pub(super) fn is_dragging_pane_divider(&self) -> bool {
@@ -67,7 +67,7 @@ impl MuApp {
         user_toggled: bool,
         cx: &mut Context<Self>,
     ) -> DockedPaneSlides {
-        let viewport_w: f32 = window.viewport_size().width.into();
+        let viewport_w: f32 = self.workspace_w(window);
         let rail_w = self.sessions_rail_width_for_render(window);
         let inspector_w = self.layout.open_inspector_width(viewport_w, 0.0);
         let motion = self.motion();
@@ -207,7 +207,7 @@ impl MuApp {
     }
 
     pub(super) fn sync_viewport_for_render(&mut self, window: &Window) -> ResponsivePanePlan {
-        let viewport_w: f32 = window.viewport_size().width.into();
+        let viewport_w: f32 = self.workspace_w(window);
         if viewport_w.is_finite() && viewport_w > 0.0 {
             self.layout.last_viewport_width = viewport_w;
         }
@@ -228,7 +228,7 @@ impl MuApp {
         }
         let pref_sessions = self
             .layout
-            .preferred_sessions_width(self.config.appearance.density);
+            .preferred_sessions_width(self.appearance().density);
         let pref_inspector = self
             .layout
             .custom_inspector_width
@@ -245,9 +245,9 @@ impl MuApp {
     }
 
     pub(super) fn sessions_rail_width_for_render(&self, window: &Window) -> f32 {
-        let viewport_w: f32 = window.viewport_size().width.into();
+        let viewport_w: f32 = self.workspace_w(window);
         self.layout
-            .open_sessions_width(viewport_w, self.config.appearance.density)
+            .open_sessions_width(viewport_w, self.appearance().density)
     }
 
     pub(super) fn side_drawer_width_for_render(
@@ -255,7 +255,7 @@ impl MuApp {
         window: &Window,
         preferred_width: f32,
     ) -> f32 {
-        let viewport_w: f32 = window.viewport_size().width.into();
+        let viewport_w: f32 = self.workspace_w(window);
         let sessions_px = if self.sessions_open && ResponsivePanePlan::can_dock_sessions(viewport_w)
         {
             self.sessions_rail_width_for_render(window) + PANE_INSET_PX
@@ -267,7 +267,7 @@ impl MuApp {
 
     pub(super) fn settings_modal_layout_for_render(&self, window: &Window) -> SettingsModalLayout {
         let size = window.viewport_size();
-        SettingsModalLayout::for_viewport(size.width.into(), size.height.into())
+        SettingsModalLayout::for_viewport(self.workspace_w(window), size.height.into())
     }
 
     pub(super) fn persist_layout_settings(&mut self) {
@@ -364,7 +364,7 @@ impl MuApp {
             return;
         }
         let current_x: f32 = ev.position.x.into();
-        let viewport_w: f32 = window.viewport_size().width.into();
+        let viewport_w: f32 = self.workspace_w(window);
         if self.layout.update_drag(current_x, viewport_w) {
             cx.notify();
         }
@@ -478,12 +478,12 @@ impl MuApp {
                             return;
                         }
                         let start_x: f32 = ev.position.x.into();
-                        let viewport_w: f32 = window.viewport_size().width.into();
+                        let viewport_w: f32 = this.workspace_w(window);
                         if this.layout.begin_drag_pane(
                             side,
                             start_x,
                             viewport_w,
-                            this.config.appearance.density,
+                            this.appearance().density,
                             this.inspector_open,
                         ) {
                             cx.notify();

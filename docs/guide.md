@@ -82,6 +82,27 @@ This is what happens in a build session with **Bypass** off and the default sett
 - **MCP Servers, `/slash` Skills & Automations:** Manage MCP servers (`mcp-servers.json`), custom `/slash` prompt skills with live `/` autocomplete, and recurring background jobs in Settings.
 - **Appearance & Searchable Settings (`Ctrl+,`):** 4 surface themes (**Void** `#000000` default, **Obsidian**, **Midnight**, **Paper**) or any background color of your own (**Custom**), 7 accent presets + custom `#HEX` (default `#F75275`), text scale, layout density, corner radius, animation feel, code font, and selectable Markdown streaming. Live search spans all 8 Settings categories: `Appearance`, `Providers & CLIs`, `Orchestration`, `Safety & Approvals`, `MCP & Skills`, `Automations`, `Remote Control`, and `Keys & Config`.
 
+### Mu Design (optional)
+
+A skill that designs, builds and polishes web pages in several passes. Turn it on in **Settings → MCP & Skills**, then ask for a page or type `/mu-design`. It works with every provider, and uses more of your plan the more workers it has. A setup without workers is asked once whether to add some.
+
+- **Your taste:** what you choose or say about a page is noted in `mu-design-taste.md` in mu's settings folder, only on this PC. **Open** and **Clear** are beside the switch. Updates never touch it.
+- **Needs:** Node 22 or newer and an installed Chrome, Edge or Chromium. mu says what is missing. Set `CHROME_PATH` to use another browser.
+- **Your own skill wins:** if you already have a skill called `mu-design`, that one is used.
+
+### Theme Studio
+
+Open it with **Settings → Appearance → Open Theme Studio** or from the command palette (`Ctrl+K`). It sits beside your chat and shows every change at once. Nothing is saved until you press **Apply**.
+
+- **Themes:** eight ready-made looks and the standard ones. Try one with a click, copy it, mark favorites, import and export `.mutheme` files, or give a project its own theme.
+- **Quick Style:** choose five colors, or take them from your picture, and mu works out the rest.
+- **Colors, Components:** every part has its own colors, corners, edges, shadow and spacing: message bubbles, message box, sidebar, tool cards, code, menus and more. What you leave alone follows the part above it. **Inspect** lets you point at a part of the window to find its settings.
+- **Background, Materials:** a color, a gradient with up to eight colors, a pattern or your own picture, for the whole window or for the chat, the sidebar and the new-session card separately. Panels can be solid, see-through or frosted.
+- **Typography, Layout, Motion:** fonts and sizes per part, chat width and alignment, six chat styles, and how much moves.
+- **Readable text:** mu warns when text is hard to read and adjusts it, unless you switch that off.
+
+If a theme makes mu unusable, start it with `mu.exe --safe-theme`, or choose **Use standard look** in Settings. Your theme is kept. Themes are plain data: an imported file can't run anything.
+
 ## Keyboard Shortcuts
 
 | Shortcut | Action |
@@ -120,6 +141,8 @@ Installed with `mu-setup`: use *Settings → Apps → Installed apps → mu → 
 
 Mu stores its files in your OS config directory (for example `%APPDATA%\mu\mu\config` on Windows), or in `MU_CONFIG_DIR` if that environment variable is set:
 
+- `theme.json`, `theme-settings.json`, `themes/` — your theme, the library and the pictures they use
+- `mu-design/`, `mu-design-taste.md` — the Mu Design add-on and what it noted about your taste
 - `config.toml` — Appearance, providers, orchestration, safety, and remote settings
 - `sessions.json` — Saved sessions, transcripts, and backend memory handles
 - `sessions.journal` — What changed since `sessions.json` was last written (folded into it on quit)

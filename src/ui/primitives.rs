@@ -66,7 +66,7 @@ pub fn icon_button_fluid(
     fluid: bool,
 ) -> Stateful<Div> {
     let hover_bg = p.hover;
-    let focus_ring = p.signal;
+    let focus_ring = p.ui.focus;
     let btn = div()
         .id(id)
         .flex_shrink_0()
@@ -83,7 +83,7 @@ pub fn icon_button_fluid(
         btn
     } else {
         btn.hover(move |s| s.bg(hover_bg))
-            .active(|s| s.opacity(0.76))
+            .active(|s| crate::ui::theme::press(s, 0.76))
     }
 }
 
@@ -114,7 +114,7 @@ pub fn chrome_pill_fluid(
     let hover_bg = p.hover;
     let active_bg = p.signal_soft;
     let base_bg = if active { active_bg } else { p.bg_0 };
-    let focus_ring = p.signal;
+    let focus_ring = p.ui.focus;
 
     let pill = div()
         .id(id)
@@ -132,7 +132,7 @@ pub fn chrome_pill_fluid(
         pill
     } else {
         pill.hover(move |s| s.bg(hover_bg))
-            .active(|s| s.opacity(0.78))
+            .active(|s| crate::ui::theme::press(s, 0.78))
     }
 }
 
@@ -142,8 +142,10 @@ pub fn action_button_colors(
     variant: ButtonVariant,
 ) -> (Rgba, Rgba, Option<Rgba>, Rgba) {
     match variant {
-        ButtonVariant::Primary => (p.ink_1, p.bg_0, None, p.ink_2),
-        ButtonVariant::Secondary => (p.bg_2, p.ink_1, Some(p.line_strong), p.hover),
+        ButtonVariant::Primary => (p.ink_1, if p.ui.main.is_some() { p.ui.accent_fg } else { p.ui.base }, None, p.ink_2),
+        ButtonVariant::Secondary => {
+            (p.ui.quiet.unwrap_or(p.bg_2), p.ui.quiet_fg.unwrap_or(p.ink_1), Some(p.ui.outline.unwrap_or(p.line_strong)), p.hover)
+        }
         ButtonVariant::Ghost => (p.bg_0, p.ink_2, None, p.hover),
         ButtonVariant::AccentSoft => (p.signal_soft, p.signal_soft_fg, Some(p.signal), p.hover),
         ButtonVariant::Danger => (p.diff_del_bg, p.diff_del_fg, Some(p.signal), p.hover),
@@ -175,7 +177,8 @@ pub fn action_button_fluid(
     fluid: bool,
 ) -> Stateful<Div> {
     let (bg, fg, border, hover_bg) = action_button_colors(p, variant);
-    let focus_ring = p.signal;
+    let accent_hover = p.ui.accent_hover;
+    let focus_ring = p.ui.focus;
 
     let mut btn = div()
         .id(id)
@@ -190,24 +193,30 @@ pub fn action_button_fluid(
         .gap_1p5()
         .cursor_pointer()
         .focus_visible(move |s| s.border_1().border_color(focus_ring));
+    if let Some(main) = p.ui.main.filter(|_| variant == ButtonVariant::Primary) {
+        btn = btn.bg(main);
+    }
 
     if !fluid {
         btn = btn
             .hover(move |s| {
                 if matches!(variant, ButtonVariant::Primary) {
-                    s.opacity(0.9)
+                    match accent_hover {
+                        Some(c) => s.bg(c),
+                        None => s.opacity(0.9),
+                    }
                 } else {
                     s.bg(hover_bg)
                 }
             })
-            .active(|s| s.opacity(0.76));
+            .active(|s| crate::ui::theme::press(s, 0.76));
     }
 
     if let Some(bc) = border {
         btn = btn.border_1().border_color(bc);
     }
 
-    btn.child(
+    crate::ui::theme::button(btn).child(
         div()
             .text_size(font_size)
             .font_medium()
@@ -237,7 +246,7 @@ pub fn status_badge(p: &OledPalette, label: impl Into<String>, tone: BadgeTone) 
         .py(px(1.5))
         .rounded(crate::ui::palette::corner(4.))
         .bg(bg)
-        .text_size(px(10.5))
+        .text_size(crate::ui::theme::ts(10.5))
         .font_medium()
         .text_color(fg)
         .child(label.into())
@@ -247,7 +256,7 @@ pub fn status_badge(p: &OledPalette, label: impl Into<String>, tone: BadgeTone) 
 /// Does not change case; callers pass the text as it should read.
 pub fn section_label(p: &OledPalette, text: impl Into<SharedString>) -> Div {
     div()
-        .text_size(px(10.5))
+        .text_size(crate::ui::theme::ts(10.5))
         .font_medium()
         .text_color(p.ink_3)
         .child(text.into())
@@ -262,7 +271,7 @@ pub fn kbd_chip(p: &OledPalette, label: impl Into<String>) -> Div {
         .bg(p.bg_2)
         .border_1()
         .border_color(p.line)
-        .text_size(px(10.5))
+        .text_size(crate::ui::theme::ts(10.5))
         .font_medium()
         .text_color(p.ink_2)
         .child(label.into())
@@ -300,11 +309,11 @@ pub fn empty_state_hint(
         .gap_1p5()
         .cursor_pointer()
         .hover(move |s| s.bg(hover_bg))
-        .active(|s| s.opacity(0.78))
+        .active(|s| crate::ui::theme::press(s, 0.78))
         .child(kbd_chip(p, shortcut))
         .child(
             div()
-                .text_size(px(11.5))
+                .text_size(crate::ui::theme::ts(11.5))
                 .text_color(p.ink_2)
                 .child(label.to_string()),
         )

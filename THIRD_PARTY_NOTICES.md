@@ -167,6 +167,17 @@ The phone app includes Inter (as above) and JetBrains Mono (Copyright 2020 The J
 <https://github.com/JetBrains/JetBrainsMono>), each with its licence in
 [mobile/mu_mobile/assets/fonts](mobile/mu_mobile/assets/fonts).
 
+## Theme pictures
+
+The pictures in [assets/themes](assets/themes) were made for mu with an AI image model. They show no real place, person
+or brand and are under the same licence as mu.
+
+## Mu Design add-on (part of mu)
+
+The skill in [assets/mu-design](assets/mu-design) (`SKILL.md` and six scripts) was written by the author of mu for mu
+and is under mu's own licence. It contains no third-party code, fonts or pictures. It needs two programs that are not
+included: Node, and an installed Chrome, Edge or Chromium.
+
 ## Trademarks
 
 Claude, Anthropic, OpenAI, Codex, ChatGPT, Gemini, Google and Grok are trademarks of their respective owners; their

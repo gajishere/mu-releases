@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mu_mobile/protocol/protocol.dart';
 import 'package:mu_mobile/ui/material.dart';
+import 'package:mu_mobile/ui/widgets/chat_extras.dart';
 import 'package:mu_mobile/ui/widgets/question_card.dart';
 
 import 'support/harness.dart';
@@ -77,6 +78,26 @@ void main() {
     await t.enterText(find.byType(TextField), 'my own');
     await t.pump();
     expect(find.text('Send answers'), findsOneWidget);
+    expectNoException(t);
+    await rig.shutdown(t);
+  });
+
+  testWidgets('each look is shown above its own button', (t) async {
+    final rig = Rig();
+    final question = Question.parse({
+      'id': 's-1',
+      'items': [
+        {
+          'question': 'Which look?',
+          'options': ['Calm', 'Loud', 'None'],
+          'pictures': ['C:/x/a.png', 'C:/x/b.png', ''],
+        },
+      ],
+    })!;
+    await pumpWidgetUnderCore(t, rig, QuestionCardBody(question: question, sessionId: 's'));
+    final pictures = t.widgetList<MuPicture>(find.byType(MuPicture)).map((p) => p.src).toList();
+    expect(pictures, ['C:/x/a.png', 'C:/x/b.png']);
+    expect(find.text('None'), findsOneWidget);
     expectNoException(t);
     await rig.shutdown(t);
   });

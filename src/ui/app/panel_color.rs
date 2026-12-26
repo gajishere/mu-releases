@@ -13,7 +13,7 @@ use crate::config::AppearanceSettings;
 use crate::ui::palette::{
     OledPalette, PANEL_BG_MIN_CONTRAST, panel_bg_min_contrast, panel_bg_passes_contrast,
 };
-use crate::ui::theme_studio::{HexParseError, RgbColor, parse_strict_hex_rgb};
+use crate::ui::hex_color::{HexParseError, RgbColor, parse_strict_hex_rgb};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum PanelColorMode {
@@ -335,13 +335,13 @@ impl MuApp {
                             .gap_0p5()
                             .child(
                                 div()
-                                    .text_size(px(13.))
+                                    .text_size(crate::ui::theme::ts(13.))
                                     .text_color(p.ink_1)
                                     .child(sr.title_el(p)),
                             )
                             .child(
                                 div()
-                                    .text_size(px(12.))
+                                    .text_size(crate::ui::theme::ts(12.))
                                     .text_color(p.ink_3)
                                     .child(sr.desc_el(p)),
                             )
@@ -367,14 +367,12 @@ impl MuApp {
                                 )
                                 .px(px(10.))
                                 .py(px(5.))
+                                .map(|d| crate::ui::theme::segment(d, 0, 2))
                                 .bg(if !is_custom { p.bg_3 } else { p.bg_1 })
                                 .cursor_pointer()
                                 .hover(move |s| s.bg(hover_bg))
                                 .on_click(cx.listener(|this, _, window, cx| {
-                                    if !crate::ui::a11y::settings_controls_interactive(
-                                        this.settings_open,
-                                        this.theme_studio.open,
-                                    ) {
+                                    if !crate::ui::a11y::settings_controls_interactive(this.settings_open) {
                                         return;
                                     }
                                     cx.stop_propagation();
@@ -385,7 +383,7 @@ impl MuApp {
                                 }))
                                 .child(
                                     div()
-                                        .text_size(px(12.))
+                                        .text_size(crate::ui::theme::ts(12.))
                                         .when(!is_custom, |el| el.font_medium())
                                         .text_color(if !is_custom { selected_ink } else { p.ink_2 })
                                         .child("Match background"),
@@ -401,16 +399,14 @@ impl MuApp {
                                 )
                                 .px(px(10.))
                                 .py(px(5.))
+                                .map(|d| crate::ui::theme::segment(d, 1, 2))
                                 .border_l_1()
                                 .border_color(p.line)
                                 .bg(if is_custom { p.bg_3 } else { p.bg_1 })
                                 .cursor_pointer()
                                 .hover(move |s| s.bg(hover_bg))
                                 .on_click(cx.listener(|this, _, window, cx| {
-                                    if !crate::ui::a11y::settings_controls_interactive(
-                                        this.settings_open,
-                                        this.theme_studio.open,
-                                    ) {
+                                    if !crate::ui::a11y::settings_controls_interactive(this.settings_open) {
                                         return;
                                     }
                                     cx.stop_propagation();
@@ -429,7 +425,7 @@ impl MuApp {
                                 }))
                                 .child(
                                     div()
-                                        .text_size(px(12.))
+                                        .text_size(crate::ui::theme::ts(12.))
                                         .when(is_custom, |el| el.font_medium())
                                         .text_color(if is_custom { selected_ink } else { p.ink_2 })
                                         .child("Custom"),
@@ -488,15 +484,12 @@ impl MuApp {
                             .bg(p.bg_1)
                             .border_1()
                             .border_color(p.line)
-                            .text_size(px(11.5))
+                            .text_size(crate::ui::theme::ts(11.5))
                             .text_color(p.ink_2)
                             .cursor_pointer()
                             .hover(move |s| s.bg(hover_bg))
                             .on_click(cx.listener(|this, _, window, cx| {
-                                if !crate::ui::a11y::settings_controls_interactive(
-                                    this.settings_open,
-                                    this.theme_studio.open,
-                                ) {
+                                if !crate::ui::a11y::settings_controls_interactive(this.settings_open) {
                                     return;
                                 }
                                 cx.stop_propagation();
@@ -512,7 +505,7 @@ impl MuApp {
                     PanelColorFeedback::Valid { .. } => d.child(
                         div()
                             .id("set-panel-color-status")
-                            .text_size(px(11.5))
+                            .text_size(crate::ui::theme::ts(11.5))
                             .text_color(p.ink_3)
                             .child(fb.message()),
                     ),
@@ -523,7 +516,7 @@ impl MuApp {
                             .py_1()
                             .rounded(crate::ui::palette::corner(5.))
                             .bg(p.diff_del_bg)
-                            .text_size(px(11.5))
+                            .text_size(crate::ui::theme::ts(11.5))
                             .text_color(p.diff_del_fg)
                             .child(fb.message()),
                     ),
@@ -534,7 +527,7 @@ impl MuApp {
                             .py_1()
                             .rounded(crate::ui::palette::corner(5.))
                             .bg(p.warn_bg)
-                            .text_size(px(11.5))
+                            .text_size(crate::ui::theme::ts(11.5))
                             .text_color(p.warn_fg)
                             .child(fb.message()),
                     ),

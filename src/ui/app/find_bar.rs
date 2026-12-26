@@ -141,6 +141,7 @@ impl MuApp {
     }
 
     pub(super) fn render_find_bar(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let _area = crate::ui::theme::enter(crate::ui::theme::tokens::Area::Menus);
         if !self.find.open {
             return None;
         }
@@ -160,7 +161,7 @@ impl MuApp {
                 .py(px(2.))
                 .rounded(crate::ui::palette::corner(4.))
                 .cursor_pointer()
-                .text_size(px(12.))
+                .text_size(crate::ui::theme::ts(12.))
                 .text_color(p.ink_2)
                 .hover(|s| s.bg(p.hover))
                 .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
@@ -184,7 +185,7 @@ impl MuApp {
                 .child(
                     div()
                         .min_w(px(64.))
-                        .text_size(px(11.))
+                        .text_size(crate::ui::theme::ts(11.))
                         .text_color(p.ink_3)
                         .child(count),
                 )
@@ -197,7 +198,7 @@ impl MuApp {
                         .py(px(2.))
                         .rounded(crate::ui::palette::corner(4.))
                         .cursor_pointer()
-                        .text_size(px(11.))
+                        .text_size(crate::ui::theme::ts(11.))
                         .text_color(p.ink_3)
                         .hover(|s| s.bg(p.hover))
                         .on_click(cx.listener(|this, _, window, cx| {

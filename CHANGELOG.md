@@ -2,6 +2,23 @@
 
 All notable changes to mu are listed here. Versions follow [semantic versioning](https://semver.org).
 
+## 0.6.0 (2026-12-26)
+
+### New
+- **Theme Studio.** Give mu your own look, down to single parts: backgrounds, gradients, pictures, message bubbles, message box, sidebar, cards, buttons, code, fonts, spacing and motion. Everything shows at once beside your chat, with undo, compare and a tool that finds the settings of whatever you point at.
+- **Eight ready-made themes**, six chat styles, and a Quick Style that makes a whole theme from five colors or from your picture.
+- **Share themes** as `.mutheme` files, and give each project its own.
+- **mu keeps text readable.** It checks the contrast and corrects what is hard to read. A broken theme never keeps mu from starting.
+
+- **Mu Design**, an optional add-on, off at first (Settings → MCP & Skills). It designs, builds and polishes web pages in several passes, shows three looks to choose from, and remembers your taste in a file on this PC. More workers make it faster and use more of your plan.
+
+### Better
+- **Handed-out work is never lost.** When a lead hands out tasks and the setup has no worker, mu tells you and the lead.
+- **The lead sees how many workers are free**, and which roles are meant for visual work.
+- **Questions can show a picture for each answer.**
+
+Your present look stays exactly as it is until you choose a theme.
+
 ## 0.5.11 (2026-12-26)
 
 ### New

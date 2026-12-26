@@ -221,7 +221,7 @@ fn note_row(glyph: &'static str, title: String, detail: String, p: &OledPalette)
         .bg(p.bg_1)
         .border_1()
         .border_color(p.line)
-        .text_size(px(12.))
+        .text_size(crate::ui::theme::ts(12.))
         .child(icon(glyph, p))
         .child(div().flex_shrink_0().text_color(p.ink_2).child(title))
         .child(div().flex_1().min_w_0().truncate().text_color(p.ink_3).child(detail))
@@ -234,7 +234,7 @@ impl MuApp {
     }
 
     pub(super) fn media_moves(&self) -> bool {
-        self.config.appearance.animation_feel != AnimationFeel::Instant && !self.reduced_motion
+        self.appearance().animation_feel != AnimationFeel::Instant && !self.reduced_motion
     }
 
     fn media_px(&self, logical: (f32, f32)) -> (u32, u32) {
@@ -459,9 +459,9 @@ impl MuApp {
                             .when(has_math, |tv| tv.markdown_extensions(super::markdown_cache::math_markdown_extensions()))
                             .on_link_click(Self::chat_link_handler(cx))
                             .selectable(true);
-                        div().w_full().text_size(px(14.)).text_color(p.ink_2).child(view).into_any_element()
+                        div().w_full().text_size(crate::ui::theme::ts(14.)).text_color(p.ink_2).child(view).into_any_element()
                     }
-                    Piece::Media(shown) => self.render_gallery(&id, &shown, p, cx),
+                    Piece::Media(shown) => self.render_gallery(&id, &shown, CELL, p, cx),
                 }
             }))
             .into_any_element()
@@ -478,8 +478,8 @@ impl MuApp {
                 .flex()
                 .flex_col()
                 .gap_1p5()
-                .child(self.render_gallery(&id, &shown, p, cx))
-                .when_some(caption, |d, c| d.child(div().text_size(px(12.)).text_color(p.ink_3).child(c)))
+                .child(self.render_gallery(&id, &shown, CELL, p, cx))
+                .when_some(caption, |d, c| d.child(div().text_size(crate::ui::theme::ts(12.)).text_color(p.ink_3).child(c)))
                 .into_any_element(),
         )
     }
@@ -520,14 +520,14 @@ impl MuApp {
                             .into_any_element()
                     }
                     Err(state) => div()
-                        .text_size(px(12.))
+                        .text_size(crate::ui::theme::ts(12.))
                         .text_color(p.ink_3)
                         .child(if state.is_some() { format!("{} (not available)", item.name) } else { item.name.clone() })
                         .into_any_element(),
                 }
             })))
             .when(!others.is_empty(), |d| {
-                d.child(div().text_size(px(12.)).text_color(p.ink_3).child(format!("Attached: {}", others.join(", "))))
+                d.child(div().text_size(crate::ui::theme::ts(12.)).text_color(p.ink_3).child(format!("Attached: {}", others.join(", "))))
             })
             .into_any_element()
     }
@@ -548,7 +548,7 @@ impl MuApp {
             .on_click(cx.listener(move |this, _, window, cx| this.open_media_viewer(items.clone(), index, window, cx)))
     }
 
-    fn render_gallery(&self, id: &str, shown: &[Shown], p: &OledPalette, cx: &mut Context<Self>) -> AnyElement {
+    fn render_gallery(&self, id: &str, shown: &[Shown], cell: (f32, f32), p: &OledPalette, cx: &mut Context<Self>) -> AnyElement {
         let wd = self.media_folder();
         let sources: Vec<Source> = shown.iter().map(|s| media::resolve(&s.src, wd.as_deref())).collect();
         let items: Rc<Vec<Item>> = Rc::new(
@@ -561,7 +561,7 @@ impl MuApp {
                 .collect(),
         );
         let grid = shown.len() > 1;
-        let max = if grid { CELL } else { INLINE };
+        let max = if grid { cell } else { INLINE };
         let mut file = 0;
         div()
             .w_full()
@@ -593,13 +593,26 @@ impl MuApp {
                     .flex()
                     .flex_col()
                     .gap_1()
-                    .map(|d| if grid { d.w(px(CELL.0)).max_w_full() } else { d.w_full() })
+                    .map(|d| if grid { d.w(px(cell.0)).max_w_full() } else { d.w_full() })
                     .child(element)
                     .when(!s.alt.is_empty(), |d| {
-                        d.child(div().text_size(px(11.5)).text_color(p.ink_3).child(s.alt.clone()))
+                        d.child(div().text_size(crate::ui::theme::ts(11.5)).text_color(p.ink_3).child(s.alt.clone()))
                     })
             }))
             .into_any_element()
+    }
+
+    /// The pictures of a question's options, numbered like them, side by side in its card.
+    pub(super) fn render_question_pictures(&self, pictures: &[String], options: &[String], p: &OledPalette, cx: &mut Context<Self>) -> AnyElement {
+        let shown: Vec<Shown> = pictures
+            .iter()
+            .zip(options)
+            .enumerate()
+            .filter(|(_, (src, _))| !src.is_empty())
+            .map(|(i, (src, label))| Shown { alt: format!("{}. {label}", i + 1), src: src.clone() })
+            .collect();
+        // Three fit side by side, so the options stay in view.
+        self.render_gallery("question-picture", &shown, (190.0, 143.0), p, cx)
     }
 
     fn render_web_card(&self, id: &str, alt: &str, url: String, p: &OledPalette, cx: &mut Context<Self>) -> AnyElement {
@@ -765,7 +778,7 @@ impl MuApp {
                 .child(note_row("icons/image.svg", format!("Can't play {} here", item.name), String::new(), p))
                 .child(
                     button(format!("{key}-system").into(), "Open in default app", p)
-                        .text_size(px(12.))
+                        .text_size(crate::ui::theme::ts(12.))
                         .text_color(p.ink_2)
                         .on_click(cx.listener(move |_, _, _, cx| cx.open_with_system(&open)))
                         .child("Open in default app"),
@@ -869,7 +882,7 @@ impl MuApp {
             .flex()
             .items_center()
             .gap_1p5()
-            .text_size(px(11.))
+            .text_size(crate::ui::theme::ts(11.))
             .text_color(p.ink_3)
             .child(
                 toggle(format!("{key}-play").into(), key.clone(), path.clone(), cx)
@@ -1074,7 +1087,8 @@ impl MuApp {
 
     /// Also records the window's scale, which pictures are decoded for.
     pub(super) fn render_media_viewer(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let viewport = window.viewport_size();
+        let _area = crate::ui::theme::enter(crate::ui::theme::tokens::Area::Dialogs);
+        let viewport = gpui_kit::size(px(self.workspace_w(window)), window.viewport_size().height);
         let state = self.media.get_mut();
         state.scale = window.scale_factor();
         let (ww, wh): (f32, f32) = (viewport.width.into(), viewport.height.into());
@@ -1115,7 +1129,7 @@ impl MuApp {
         let openable = !item.path.extension().is_some_and(|e| e.eq_ignore_ascii_case("svg"));
         let many = items.len() > 1;
         let action = |id: &'static str, label: &'static str| {
-            button(id.into(), label, &p).text_size(px(12.)).text_color(p.ink_2).child(label)
+            button(id.into(), label, &p).text_size(crate::ui::theme::ts(12.)).text_color(p.ink_2).child(label)
         };
         let arrow = |id: &'static str, label: &'static str, glyph: &'static str, by: isize, cx: &mut Context<Self>| {
             button(id.into(), label, &p)
@@ -1162,7 +1176,7 @@ impl MuApp {
                                 .flex_1()
                                 .min_w(px(120.))
                                 .truncate()
-                                .text_size(px(12.5))
+                                .text_size(crate::ui::theme::ts(12.5))
                                 .text_color(p.ink_1)
                                 .child(if many {
                                     format!("{}  ·  {} of {}", item.name, index + 1, items.len())

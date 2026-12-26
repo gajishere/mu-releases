@@ -63,6 +63,7 @@ fn build_delegation_prompt_prefix(
     // first stage is often a Planner or Scout.
     let duties = LeadDuties::from_stages(worker_stages.iter().copied());
     let example_role = duties.edit.first().map_or(worker_stages[0].role.as_str(), String::as_str);
+    let visual = visual_line(worker_stages);
     let lead_brief = if lead.brief.trim().is_empty() {
         format!("Your role is '{}'.\n", lead.role)
     } else {
@@ -73,7 +74,7 @@ fn build_delegation_prompt_prefix(
         "[ROLE BOUNDARY & DELEGATION]\n\
         {}Configured downstream specialist roles in this session's model chain:\n\
         {}\n\
-        Up to {} worker(s) can run concurrently, and no more of a role than its own maximum. A longer list (up to {MAX_TASKS}) waits its turn.\n\
+        Up to {} worker(s) can run concurrently, and no more of a role than its own maximum. A longer list (up to {MAX_TASKS}) waits its turn.{visual}\n\
         {}\n\
         RULES:\n\
         1. DELEGATE BY WHO DOES WHAT: Stay within your `{}` role. Send each substantive job to the role WHO DOES WHAT names, via `mu_delegate`, and do the jobs marked YOURS yourself.\n\
@@ -93,6 +94,60 @@ fn build_delegation_prompt_prefix(
         lead.role,
         rule3,
         example_role
+    )
+}
+
+/// Which roles are for visual work, for the lead's instructions; nothing without a worker.
+fn visual_line(worker_stages: &[&AgentNode]) -> String {
+    let visual = LeadDuties::visual_roles(worker_stages.iter().copied());
+    if visual.is_empty() {
+        return " No role is set up for visual work in particular.".into();
+    }
+    let names: Vec<String> = visual
+        .iter()
+        .map(|n| format!("`{}`{}", n.role, if n.kind == AgentRoleKind::Worker { "" } else { " (checks only)" }))
+        .collect();
+    format!(" For visual work (pages, screens, pictures): {}.", names.join(", "))
+}
+
+/// How many workers could start right now, for the lead's turn.
+fn free_workers_note(worker_stages: &[&AgentNode], slots: &Slots, global_max: u8) -> String {
+    let roles: Vec<(&str, usize)> = worker_stages.iter().map(|w| (w.role.as_str(), w.max_workers as usize)).collect();
+    let (all, each) = slots.free(&roles, global_max as usize);
+    let each: Vec<String> = roles.iter().zip(each).map(|((role, max), free)| format!("{role} {free} of {}", max.max(&1))).collect();
+    format!("[WORKERS FREE NOW] {all} of {} ({}).", global_max.max(1), each.join(", "))
+}
+
+/// How often a lead can hand out work for one message.
+const MAX_ROUNDS: usize = 8;
+
+/// A lead without workers knows it from the start.
+const NO_WORKERS_NOTE: &str = "[NO WORKERS] This session's setup has no worker, so `mu_delegate` and `dispatch_workers` can't run anything: do the work yourself.\n\n";
+
+/// Tasks nobody can take: what the lead hears, and what the user sees.
+fn nobody_to_delegate_to(tasks: usize, plan_mode: bool, pi_has_workers: bool, out_of_rounds: bool) -> (String, String) {
+    let n = if tasks == 1 { "1 task".to_string() } else { format!("{tasks} tasks") };
+    if plan_mode {
+        return (
+            format!("Your `mu_delegate` list ({n}) was not started: in Plan mode no worker runs. Put the work into your plan instead and finish it."),
+            format!("The lead handed out {n}, but workers don't run in Plan mode. It was told to plan the work instead."),
+        );
+    }
+    if out_of_rounds {
+        return (
+            format!("Your `mu_delegate` list ({n}) was not started: you have handed out work {MAX_ROUNDS} times for this one message, which is the limit. Finish what is left yourself, or end your turn and say what is open."),
+            format!("The lead wanted to hand out {n} more, but has reached the limit of {MAX_ROUNDS} rounds for one message. It was told to finish by itself."),
+        );
+    }
+    if pi_has_workers {
+        return (
+            format!("Your `mu_delegate` list ({n}) was not started: here you hand out work with the `spawn_workers` tool. Call it with the same tasks."),
+            format!("The lead handed out {n} in a form that doesn't work here. It was told to send them again."),
+        );
+    }
+    (
+        format!("Your `mu_delegate` list ({n}) was not started: this session's setup has no worker. Do these tasks yourself now, one after the other. The user has been told and can add workers for the next turn."),
+        format!("The lead handed out {n}, but this setup has no worker, so it was told to do the work itself. To add a worker, press + next to the lead below the message box."),
     )
 }
 
@@ -960,7 +1015,9 @@ pub(super) async fn start_wave(
         Vec::new()
     };
     if worker_stages.is_empty() {
-        return Err("No subagent worker stages are configured for this session.".into());
+        let (fix, text) = nobody_to_delegate_to(tasks.len(), false, false, false);
+        let _ = tx.send(AgentEvent::SystemNotice { session_id, text, is_error: true });
+        return Err(fix);
     }
 
     let plan = check_tasks(&tasks, &nodes, &worker_stages)?;
@@ -1299,6 +1356,15 @@ pub async fn run_chain(
     crate::secrets::bind(&session_id, if has_folder { &working_dir } else { std::path::Path::new("") });
     let mu_ctl_note = if chat { mu_ctl_note } else { mu_ctl_note + &crate::secrets::note(&session_id) };
     let mu_ctl_note = if chat || research { mu_ctl_note } else { mu_ctl_note + crate::code_map::MAP_RULE };
+    let has_workers = nodes.iter().skip(1).any(|n| n.is_delegatable());
+    let mu_ctl_note = if chat || research || has_workers { mu_ctl_note } else { mu_ctl_note + NO_WORKERS_NOTE };
+    let mu_ctl_note = if chat || research || !crate::mu_design::is_on() {
+        mu_ctl_note
+    } else {
+        let folder = has_folder.then(|| working_dir.clone());
+        let line = tokio::task::spawn_blocking(move || crate::mu_design::note(folder.as_deref(), has_workers)).await;
+        mu_ctl_note + &line.unwrap_or_default()
+    };
 
     // Whether `enforce_delegation` really applies to this Lead (computed once per run). Mirrors
     // `run_stage_dispatch`: an Anthropic stage not routed through Pi runs on the Claude CLI.
@@ -1394,6 +1460,7 @@ pub async fn run_chain(
         // Unlike the round count, a steer does not reset this: it tells a finished report from chat.
         let mut researched = false;
         let mut told_to_finish = false;
+        let mut told_nobody = false;
         reviewed_stage_ids.clear();
         collected_worktree_diffs.lock().await.clear();
 
@@ -1633,7 +1700,11 @@ pub async fn run_chain(
                     && lead.model.provider == crate::model::Provider::Anthropic
                     && crate::backend::claude::claude_resume_is_stale(&live_memory, &effective_dir));
         let img_note = format_image_paths_note(&current_images, lead_uses_pi || chat);
-        let turn_active_workers_note = pending_active_workers_note.take();
+        let mut turn_active_workers_note = pending_active_workers_note.take();
+        if !research && !worker_stages.is_empty() && let Some(reg) = workers.as_ref() {
+            let free = free_workers_note(&worker_stages, &reg.slots(&session_id), config.orchestration.global_max_workers);
+            turn_active_workers_note = Some(turn_active_workers_note.map_or(free.clone(), |n| format!("{n}\n{free}")));
+        }
         let mut current_lead_prompt = build_turn_prompt(
             &raw_user_prompt,
             &img_note,
@@ -1947,7 +2018,7 @@ pub async fn run_chain(
         pre_turn_gate = None;
 
         // Priority 2: Parallel worker delegation (`mu_delegate`) — supports multi-wave orchestration
-        let max_rounds = if research { research_options.depth.rounds() } else { 8 };
+        let max_rounds = if research { research_options.depth.rounds() } else { MAX_ROUNDS };
         let mut bad_block: Option<String> = None;
         let delegated = if let Some((_, task)) = &checking {
             vec![task.clone()]
@@ -1972,6 +2043,40 @@ pub async fn run_chain(
         {
             told_to_finish = true;
             current_lead_prompt = RESEARCH_NO_MORE_ROUNDS.into();
+            current_images = Vec::new();
+            round += 1;
+            continue 'turn_loop;
+        }
+        // Handed out with nobody to take it: said to both, once, never dropped in silence.
+        if delegated.is_empty()
+            && bad_block.is_none()
+            && (!use_orchestrator_delegation || delegation_rounds_used >= max_rounds)
+            && !(research || chat || planning || answering || told_nobody)
+            && stage_ok
+            && !saw_stage_error
+            && !*cancel_rx.borrow()
+            && let Ok(tasks) = parse_mu_delegate_block(&lead_output)
+            && !tasks.is_empty()
+        {
+            told_nobody = true;
+            let (fix, text) = nobody_to_delegate_to(tasks.len(), plan_mode, !worker_stages.is_empty(), use_orchestrator_delegation);
+            let _ = tx.send(AgentEvent::SystemNotice { session_id: session_id.clone(), text, is_error: true });
+            current_lead_prompt = if live_memory.has_context_for(lead.model.provider, lead_uses_pi) {
+                fix
+            } else {
+                turn_include_preamble = live_memory.needs_preamble(lead.model.provider, lead_uses_pi, preamble_fp);
+                build_turn_prompt(
+                    &format!("{raw_user_prompt}\n\nYour previous reply:\n{lead_output}\n\n{fix}"),
+                    "",
+                    turn_include_preamble,
+                    prompt_mode,
+                    &mu_ctl_note,
+                    &browser_note,
+                    &delegation_prefix,
+                    None,
+                    None,
+                )
+            };
             current_images = Vec::new();
             round += 1;
             continue 'turn_loop;
@@ -4483,6 +4588,29 @@ Give concise, concrete findings with file:line references. Only report real bugs
             &prefix[start4..],
             &enforced[enforced.find("4. HOW TO DELEGATE").unwrap()..]
         );
+    }
+
+    #[test]
+    fn the_lead_sees_who_is_free_and_who_does_visual_work() {
+        let mut code = AgentNode::new_subagent();
+        code.role = "Worker".into();
+        code.max_workers = 3;
+        assert!(visual_line(&[&code]).contains("No role"));
+        let mut look = code.clone();
+        look.role = "Artist".into();
+        look.brief = "visual worker: makes the pages".into();
+        assert!(visual_line(&[&code, &look]).contains("`Artist`."));
+        let slots = Arc::new(Slots::default());
+        let _busy = slots.take("Worker", 3, 4).unwrap();
+        assert_eq!(free_workers_note(&[&code, &look], &slots, 4), "[WORKERS FREE NOW] 3 of 4 (Worker 2 of 3, Artist 3 of 3).");
+    }
+
+    #[test]
+    fn tasks_without_a_taker_are_told_to_both() {
+        for (plan, pi, rounds, word) in [(false, false, false, "no worker"), (true, false, false, "Plan mode"), (false, true, false, "spawn_workers"), (false, false, true, "limit")] {
+            let (lead, user) = nobody_to_delegate_to(2, plan, pi, rounds);
+            assert!(lead.contains(word) && lead.contains("2 tasks") && user.contains("2 tasks"), "{lead} / {user}");
+        }
     }
 
     #[test]

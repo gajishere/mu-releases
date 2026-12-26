@@ -346,7 +346,7 @@ impl MuApp {
                     .justify_center()
                     .when(auto, |d| d.child(svg().path("icons/check.svg").size(px(9.)).text_color(p.ink_1))),
             )
-            .child(div().text_size(px(10.5)).text_color(p.ink_3).child("Auto"));
+            .child(div().text_size(crate::ui::theme::ts(10.5)).text_color(p.ink_3).child("Auto"));
 
         let start = |label| {
             button("check-work", ButtonVariant::Secondary, label)
@@ -387,8 +387,8 @@ impl MuApp {
                         }
                     }))
                     .child(svg().path(icon).size(px(12.)).flex_shrink_0().text_color(ink))
-                    .child(div().flex_shrink_0().text_size(px(11.)).font_medium().text_color(p.ink_1).child(title.to_string()))
-                    .child(div().flex_1().min_w_0().truncate().text_size(px(10.5)).text_color(p.ink_3).child(detail))
+                    .child(div().flex_shrink_0().text_size(crate::ui::theme::ts(11.)).font_medium().text_color(p.ink_1).child(title.to_string()))
+                    .child(div().flex_1().min_w_0().truncate().text_size(crate::ui::theme::ts(10.5)).text_color(p.ink_3).child(detail))
                     .when(!tail.is_empty(), |d| {
                         d.child(
                             svg()
@@ -404,9 +404,9 @@ impl MuApp {
                     .gap_1p5()
                     .child(head)
                     .when_some(if let Phase::Broken(why) = &c.phase { Some(why.clone()) } else { None }, |d, why| {
-                        d.child(div().w_full().text_size(px(10.5)).text_color(p.ink_3).child(why))
+                        d.child(div().w_full().text_size(crate::ui::theme::ts(10.5)).text_color(p.ink_3).child(why))
                     })
-                    .when(c.stale, |d| d.child(div().text_size(px(10.5)).text_color(p.ink_3).child("Files changed since this check.")))
+                    .when(c.stale, |d| d.child(div().text_size(crate::ui::theme::ts(10.5)).text_color(p.ink_3).child("Files changed since this check.")))
                     .child(if running {
                         actions.child(button("check-stop", ButtonVariant::Secondary, "Stop").flex_1().on_click(cx.listener(|this, _, _, cx| {
                             let sid = this.active_session().id.clone();
@@ -433,8 +433,8 @@ impl MuApp {
                                 .bg(p.bg_0)
                                 .border_1()
                                 .border_color(p.line)
-                                .font_family(self.config.appearance.code_font.clone())
-                                .text_size(px(10.))
+                                .font_family(self.appearance().code_font.clone())
+                                .text_size(crate::ui::theme::ts(10.))
                                 .text_color(p.ink_2)
                                 .child(div().w_full().truncate().text_color(p.ink_3).child(format!("> {}", c.command)))
                                 .children(tail.iter().map(|l| div().w_full().truncate().child(l.to_string()))),
@@ -442,7 +442,7 @@ impl MuApp {
                     })
                     .when_some(c.picture.clone(), |d, pic| {
                         let picture = self.cover_picture(&pic, media_view::INLINE, gpui_kit::relative(1.).into(), p, cx);
-                        d.child(div().text_size(px(10.5)).text_color(p.ink_3).child("The page after the check")).child(
+                        d.child(div().text_size(crate::ui::theme::ts(10.5)).text_color(p.ink_3).child("The page after the check")).child(
                             a11y_button(div().id("check-picture"), p.signal, "Open the picture of the page", interactive)
                                 .w_full()
                                 .h(px(130.))

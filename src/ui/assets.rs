@@ -245,6 +245,9 @@ pub fn provider_svg_path(provider: Provider) -> &'static str {
 
 pub struct MuAssets;
 
+// The kit brings these only on request.
+gpui_kit::assets::icon_assets!(MoreIcons, [Component, Crosshair, Layers, LockOpen, Lock, MessagesSquare, RotateCcw, SlidersHorizontal, SwatchBook, Type, WandSparkles, Wind, X]);
+
 impl AssetSource for MuAssets {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
         let embedded: Option<&'static [u8]> = match path {
@@ -301,6 +304,9 @@ impl AssetSource for MuAssets {
         if let Some(bytes) = embedded {
             return Ok(Some(Cow::Borrowed(bytes)));
         }
+        if let Some(more) = MoreIcons.load(path)? {
+            return Ok(Some(more));
+        }
         gpui_kit::assets::Assets.load(path)
     }
 
@@ -347,5 +353,20 @@ impl AssetSource for MuAssets {
             }
         }
         Ok(items)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    /// An icon that is not embedded is drawn as nothing, without a word.
+    #[test]
+    fn the_studio_has_its_icons() {
+        use gpui_kit::AssetSource as _;
+        for src in [include_str!("app/studio.rs"), include_str!("app/studio/pages.rs"), include_str!("app/studio/parts.rs")] {
+            for part in src.split("\"icons/").skip(1) {
+                let path = format!("icons/{}", part.split('"').next().unwrap());
+                assert!(super::MuAssets.load(&path).unwrap().is_some(), "{path}");
+            }
+        }
     }
 }

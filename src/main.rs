@@ -16,6 +16,7 @@ mod git;
 mod guard;
 mod media;
 mod model;
+mod mu_design;
 mod notify;
 mod pictures;
 mod provider_catalog;
@@ -151,6 +152,9 @@ fn main() {
         && let Ok(pid) = pid.parse()
     {
         background::wait_for_exit(pid);
+    }
+    if args.iter().any(|a| a == "--safe-theme") {
+        ui::theme::store::start_safe();
     }
     let Some(_instance_lock) = acquire_instance_lock() else {
         // Usually mu is only hidden in the background: bring it up instead of refusing.

@@ -898,7 +898,11 @@ fn path_hit_core(path: &str, globs: &[String], builtin: &[PathBuf]) -> Option<(b
     }
     for b in builtin {
         let bc = norm_components(&b.to_string_lossy());
-        if !bc.is_empty() && comps.len() >= bc.len() && comps[..bc.len()] == bc[..] {
+        if !bc.is_empty()
+            && comps.len() >= bc.len()
+            && comps[..bc.len()] == bc[..]
+            && !crate::mu_design::agent_may_open(&comps[bc.len()..])
+        {
             return Some((true, format!("inside protected location {}", b.display())));
         }
     }
@@ -3328,6 +3332,8 @@ fn command_hits(
     let flat = squash(cmd);
     for b in builtin {
         let bn = norm_components(&b.to_string_lossy()).join("/");
+        // The add-on's own files don't count, but anything after or around them does.
+        let flat = crate::mu_design::open_paths().fold(flat.clone(), |f, p| f.replace(&format!("{bn}/{p}"), ""));
         if !bn.is_empty() && flat.contains(&bn) {
             hits.push(Hit {
                 builtin: true,
@@ -3414,6 +3420,15 @@ fn protected_hit(env: &PolicyEnv, req: &ToolRequest) -> Option<Hit> {
         }
     }
     match req {
+        // Agents run these scripts later, so they may read but not change them.
+        ToolRequest::FileWrite { path }
+            if b.iter().any(|b| {
+                let (at, bc) = (norm_components(path), norm_components(&b.to_string_lossy()));
+                !bc.is_empty() && at.starts_with(&bc) && crate::mu_design::is_own_file(&at[bc.len()..])
+            }) =>
+        {
+            Some(Hit { builtin: true, token: path.to_string(), reason: "part of the Mu Design add-on".into() })
+        }
         ToolRequest::FileWrite { path } | ToolRequest::FileRead { path } => {
             tool_path_hit(path, g, b, env.host, env.cwd).map(|(builtin, reason)| Hit {
                 builtin,
@@ -4417,6 +4432,26 @@ mod tests {
         }
         let ctl = std::path::Path::new(r"C:\Users\me\AppData\Roaming\mu\mu\config\mu-ctl.mjs");
         assert!(!crate::backend::claude_hook::is_plain_mu_ctl_call(command, ctl));
+    }
+
+    #[test]
+    fn the_add_on_s_files_are_not_mu_s_secrets() {
+        let (g, b) = (globs(), builtin());
+        let e = env(&g, &b, SandboxMode::MainWorkspace, false, true, true);
+        let hit = |r: ToolRequest| protected_hit(&e, &r).is_some_and(|h| h.builtin);
+        let at = |p: &str| format!(r"C:\Users\me\AppData\Roaming\mu\mu\config\{p}");
+        let read = |p: &str| hit(ToolRequest::FileRead { path: &at(p) });
+        let write = |p: &str| hit(ToolRequest::FileWrite { path: &at(p) });
+        assert!(!read(r"mu-design\SKILL.md") && !read(r"mu-design\scripts\shots.mjs") && !read("mu-design-taste.md"));
+        assert!(!write("mu-design-taste.md"));
+        assert!(write(r"mu-design\SKILL.md") && write(r"mu-design\scripts\shots.mjs"), "agents run these later");
+        assert!(read("config.toml") && read(r"mu-design\..\config.toml") && read(r"mu-design\other.txt") && write(r"mu-design\other.txt"));
+        let shell = |c: String| hit(ToolRequest::Shell { command: &c });
+        assert!(!shell(format!("node \"{}\" page.html out", at(r"mu-design\scripts\shots.mjs"))));
+        assert!(!shell(format!("cat \"{}\"", at("mu-design-taste.md").replace('\\', "/"))));
+        assert!(shell(format!("cat \"{}\" \"{}\"", at("mu-design-taste.md"), at("config.toml"))));
+        assert!(shell(format!("cat \"{}\"", at(r"mu-design\scripts\shots.mjs\..\..\..\config.toml"))));
+        assert!(shell(format!("cat \"{}.bak\"", at("mu-design-taste.md"))));
     }
 
     #[test]

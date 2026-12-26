@@ -271,8 +271,8 @@ impl MuApp {
                     .flex_col()
                     .items_start()
                     .gap_2()
-                    .child(div().text_size(px(12.)).font_medium().text_color(p.ink_1).child("1. Get the app"))
-                    .child(div().text_size(px(11.)).text_color(p.ink_3).child(line))
+                    .child(div().text_size(crate::ui::theme::ts(12.)).font_medium().text_color(p.ink_1).child("1. Get the app"))
+                    .child(div().text_size(crate::ui::theme::ts(11.)).text_color(p.ink_3).child(line))
                     .when_some(button, |d, label| {
                         d.child(
                             crate::ui::a11y::a11y_button(div().id("phone-app-action"), p.signal, label, interactive)
@@ -282,12 +282,12 @@ impl MuApp {
                                 .bg(p.bg_2)
                                 .border_1()
                                 .border_color(p.line_strong)
-                                .text_size(px(11.))
+                                .text_size(crate::ui::theme::ts(11.))
                                 .text_color(p.ink_2)
                                 .cursor_pointer()
                                 .hover(|s| s.opacity(0.9))
                                 .on_click(cx.listener(|this, _, _, cx| {
-                                    if !crate::ui::a11y::settings_controls_interactive(this.settings_open, this.theme_studio.open) {
+                                    if !crate::ui::a11y::settings_controls_interactive(this.settings_open) {
                                         return;
                                     }
                                     cx.stop_propagation();

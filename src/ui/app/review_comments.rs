@@ -370,7 +370,7 @@ impl MuApp {
                     .child(
                         div()
                             .whitespace_nowrap()
-                            .text_size(px(11.))
+                            .text_size(crate::ui::theme::ts(11.))
                             .font_medium()
                             .text_color(if active { selected_ink } else { p.ink_2 })
                             .child(label),
@@ -398,7 +398,8 @@ impl MuApp {
                 .h(px(28.))
                 .px(px(10.))
                 .rounded(rad)
-                .bg(if strong { p.signal } else { p.bg_2 })
+                .bg(if strong { p.ui.accent } else { p.bg_2.into() })
+            .map(crate::ui::theme::button)
                 .border_1()
                 .border_color(if strong { p.signal } else { p.line_strong })
                 .flex()
@@ -409,9 +410,9 @@ impl MuApp {
                 .child(
                     div()
                         .whitespace_nowrap()
-                        .text_size(px(12.))
+                        .text_size(crate::ui::theme::ts(12.))
                         .font_medium()
-                        .text_color(if strong { p.signal_fg } else { p.ink_1 })
+                        .text_color(if strong { p.ui.accent_fg } else { p.ink_1 })
                         .child(label),
                 )
         };
@@ -431,8 +432,8 @@ impl MuApp {
                     .items_center()
                     .gap_2()
                     .py(px(3.))
-                    .child(div().flex_shrink_0().max_w(px(if narrow { 130. } else { 260. })).truncate().text_size(px(11.)).text_color(p.ink_3).child(place(c)))
-                    .child(div().flex_1().min_w_0().truncate().text_size(px(12.)).text_color(p.ink_1).child(c.note.clone()))
+                    .child(div().flex_shrink_0().max_w(px(if narrow { 130. } else { 260. })).truncate().text_size(crate::ui::theme::ts(11.)).text_color(p.ink_3).child(place(c)))
+                    .child(div().flex_1().min_w_0().truncate().text_size(crate::ui::theme::ts(12.)).text_color(p.ink_1).child(c.note.clone()))
                     .child(
                         crate::ui::a11y::a11y_button(
                             icon_button(("review-comment-x", i), &p, 22., false, crate::ui::palette::corner(5.)),
@@ -462,7 +463,7 @@ impl MuApp {
                 .flex()
                 .flex_col()
                 .gap_1p5()
-                .child(div().truncate().text_size(px(11.)).text_color(p.ink_2).child(place(c)))
+                .child(div().truncate().text_size(crate::ui::theme::ts(11.)).text_color(p.ink_2).child(place(c)))
                 .child(Input::new(&self.review_note_input))
                 .child(
                     div()
@@ -481,7 +482,7 @@ impl MuApp {
                 .flex()
                 .items_center()
                 .gap_2()
-                .child(div().flex_shrink_0().max_w(px(220.)).truncate().text_size(px(11.)).text_color(p.ink_2).child(place(c)))
+                .child(div().flex_shrink_0().max_w(px(220.)).truncate().text_size(crate::ui::theme::ts(11.)).text_color(p.ink_2).child(place(c)))
                 .child(div().flex_1().min_w_0().child(Input::new(&self.review_note_input)))
                 .child(
                     button("review-add-comment", "Add comment".into(), false)
@@ -500,7 +501,7 @@ impl MuApp {
                         .flex()
                         .items_center()
                         .gap(px(6.))
-                        .text_size(px(11.5))
+                        .text_size(crate::ui::theme::ts(11.5))
                         .text_color(p.ink_3)
                         .child(div().min_w_0().truncate().child("Click a line to comment on it, drag over several, or press"))
                         .child(crate::ui::primitives::kbd_chip(&p, "C")),

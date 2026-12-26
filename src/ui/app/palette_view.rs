@@ -15,7 +15,7 @@ use crate::ui::command_palette::{
     PaletteSessionItem, build_catalog, compute_scroll_y_for_row, palette_rows_in_view, route_keystroke,
 };
 use crate::ui::fluid_overlay::{OverlayKind, compute_overlay_shadow};
-use crate::ui::palette::{OledPalette, apply_gpui_theme};
+use crate::ui::palette::OledPalette;
 use crate::ui::primitives::kbd_chip;
 
 impl MuApp {
@@ -27,7 +27,6 @@ impl MuApp {
         let palette_handle = self.palette_search_input.read(cx).focus_handle(cx);
         self.palette_restore_focus = window.focused(cx).filter(|h| h != &palette_handle);
         self.settings_open = false;
-        self.theme_studio.close(); // Studio renders on top; never leave the palette hidden behind it.
         self.selected_node_id = None;
         self.clear_suggestions();
         self.palette_open = true;
@@ -122,6 +121,12 @@ impl MuApp {
     ) -> bool {
         self.interceptor_key_consumed = false;
         self.palette_state.release_held_enter_on_non_enter_key_down(ks);
+        if self.studio_key(ks, window, cx) {
+            self.interceptor_key_consumed = true;
+            window.prevent_default();
+            cx.stop_propagation();
+            return true;
+        }
         let composer_input = self.composer_input.read(cx);
         let composer_focused = composer_input.focus_handle(cx).is_focused(window);
         let composer_composing = composer_input.is_composing();
@@ -346,6 +351,7 @@ impl MuApp {
             PaletteAction::NewSession => self.open_new_session_modal(window, cx),
             PaletteAction::NewChat => self.new_chat_focused(window, cx),
             PaletteAction::OpenSettings => self.open_settings(window, cx),
+            PaletteAction::OpenThemeStudio => self.open_theme_studio(window, cx),
             PaletteAction::StopRun => self.stop_run_shortcut(cx),
             PaletteAction::NextWaiting => self.jump_to_waiting(cx),
             PaletteAction::NextSession => self.cycle_session(true, cx),
@@ -407,7 +413,6 @@ impl MuApp {
                 self.config.appearance.accent_hex = hex.clone();
                 self.accent_hex_input
                     .update(cx, |s, cx| s.set_value(hex, window, cx));
-                apply_gpui_theme(&self.config.appearance, cx);
                 let _ = self.save_config();
             }
             PaletteAction::SetDensity(density) => {
@@ -438,6 +443,7 @@ impl MuApp {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
+        let _area = crate::ui::theme::enter(crate::ui::theme::tokens::Area::Menus);
         let vis = self.palette_overlay.last_visuals();
         if !vis.visible {
             return None;
@@ -467,7 +473,7 @@ impl MuApp {
             return None;
         };
 
-        let viewport_w: f32 = window.viewport_size().width.into();
+        let viewport_w: f32 = self.workspace_w(window);
         let viewport_h: f32 = window.viewport_size().height.into();
         let panel_w = (viewport_w - 32.0).clamp(320.0, 540.0);
         let top_offset = if viewport_h < 620.0 { 46.0 } else { 64.0 };
@@ -508,14 +514,14 @@ impl MuApp {
                 )
                 .child(
                     div()
-                        .text_size(px(12.5))
+                        .text_size(crate::ui::theme::ts(12.5))
                         .font_medium()
                         .text_color(p.ink_1)
                         .child(format!("No commands matching \"{trimmed}\"")),
                 )
                 .child(
                     div()
-                        .text_size(px(11.5))
+                        .text_size(crate::ui::theme::ts(11.5))
                         .text_color(p.ink_3)
                         .child("Try an action, template, session, surface theme, accent, or Esc to close."),
                 )
@@ -570,7 +576,7 @@ impl MuApp {
                 .h(px(22.))
                 .flex()
                 .items_center()
-                .text_size(px(13.))
+                .text_size(crate::ui::theme::ts(13.))
                 .text_color(if query.is_empty() { p.ink_3 } else { p.ink_1 })
                 .truncate()
                 .child(if query.is_empty() {
@@ -589,6 +595,7 @@ impl MuApp {
             .bg(p.bg_1)
             .border_b_1()
             .border_color(p.line)
+            .when_some(crate::ui::theme::inner_corner(crate::ui::theme::tokens::Area::Menus, 10.), |d, r| d.rounded_t(r))
             .flex()
             .items_center()
             .gap_2()
@@ -610,6 +617,7 @@ impl MuApp {
             .bg(p.bg_0)
             .border_t_1()
             .border_color(p.line)
+            .when_some(crate::ui::theme::inner_corner(crate::ui::theme::tokens::Area::Menus, 10.), |d, r| d.rounded_b(r))
             .flex()
             .items_center()
             .justify_between()
@@ -625,7 +633,7 @@ impl MuApp {
             )
             .child(
                 div()
-                    .text_size(px(10.5))
+                    .text_size(crate::ui::theme::ts(10.5))
                     .text_color(p.ink_3)
                     .flex_shrink_0()
                     .child(result_count_label),
@@ -669,6 +677,8 @@ impl MuApp {
                     .border_color(p.line_strong)
                     .opacity(vis.opacity)
                     .when_some(palette_shadow, |d, s| d.shadow(s))
+                    .relative()
+                    .map(|d| crate::ui::theme::skin(d, crate::ui::theme::tokens::Area::Menus))
                     .overflow_hidden()
                     .flex()
                     .flex_col()
@@ -775,7 +785,7 @@ impl MuApp {
             .when(interactive, |d| {
                 d.cursor_pointer()
                     .when(!is_selected, |s| s.hover(move |h| h.bg(hover_bg)))
-                    .active(|s| s.opacity(0.84))
+                    .active(|s| crate::ui::theme::press(s, 0.84))
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |this, _, window, cx| {
@@ -795,7 +805,7 @@ impl MuApp {
                     .child(leading_icon)
                     .child(
                         div()
-                            .text_size(px(12.5))
+                            .text_size(crate::ui::theme::ts(12.5))
                             .when(is_selected, |d| d.font_medium())
                             .text_color(title_color)
                             .truncate()
@@ -804,7 +814,7 @@ impl MuApp {
                     .when_some(cmd.subtitle.clone(), |d, sub| {
                         d.child(
                             div()
-                                .text_size(px(11.))
+                                .text_size(crate::ui::theme::ts(11.))
                                 .text_color(if is_selected { p.ink_2 } else { p.ink_3 })
                                 .truncate()
                                 .child(sub),
@@ -829,7 +839,7 @@ impl MuApp {
                                 )
                                 .child(
                                     div()
-                                        .text_size(px(10.))
+                                        .text_size(crate::ui::theme::ts(10.))
                                         .font_medium()
                                         .text_color(selected_ink)
                                         .child("Current"),
@@ -846,7 +856,7 @@ impl MuApp {
                     .when_some(cmd.shortcut, |d, sc| d.child(kbd_chip(p, sc)))
                     .child(
                         div()
-                            .text_size(px(10.5))
+                            .text_size(crate::ui::theme::ts(10.5))
                             .text_color(if is_selected { p.ink_2 } else { p.ink_3 })
                             .child(cmd.category_tag),
                     ),
@@ -863,7 +873,7 @@ fn footer_hint(p: &OledPalette, key: &str, label: &str) -> gpui_kit::Div {
         .child(kbd_chip(p, key))
         .child(
             div()
-                .text_size(px(10.5))
+                .text_size(crate::ui::theme::ts(10.5))
                 .text_color(p.ink_3)
                 .child(label.to_string()),
         )

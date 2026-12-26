@@ -503,6 +503,46 @@ impl LayoutDensityMetrics {
                 transcript_prompt_gap: 10.0,
                 transcript_agent_gap: 14.0,
             },
+            UiDensity::Ultra => Self {
+                rail_header_px: 5.0,
+                rail_header_pt: 5.0,
+                rail_header_pb: 4.0,
+                session_list_px: 4.0,
+                session_list_pb: 4.0,
+                session_group_gap: 5.0,
+                session_item_gap: 2.0,
+                session_row_pl: 5.0,
+                session_row_pr: 4.0,
+                session_row_py: 5.0,
+                session_row_inner_gap: 2.0,
+                session_indicator_inset_y: 5.0,
+                transcript_turn_gap: 13.0,
+                transcript_prompt_extra_top: 5.0,
+                transcript_prompt_px: 8.0,
+                transcript_prompt_py: 6.0,
+                transcript_prompt_gap: 4.0,
+                transcript_agent_gap: 5.0,
+            },
+            UiDensity::Spacious => Self {
+                rail_header_px: 16.0,
+                rail_header_pt: 16.0,
+                rail_header_pb: 13.0,
+                session_list_px: 13.0,
+                session_list_pb: 13.0,
+                session_group_gap: 16.0,
+                session_item_gap: 8.0,
+                session_row_pl: 18.0,
+                session_row_pr: 13.0,
+                session_row_py: 16.0,
+                session_row_inner_gap: 8.0,
+                session_indicator_inset_y: 17.0,
+                transcript_turn_gap: 44.0,
+                transcript_prompt_extra_top: 16.0,
+                transcript_prompt_px: 26.0,
+                transcript_prompt_py: 21.0,
+                transcript_prompt_gap: 13.0,
+                transcript_agent_gap: 18.0,
+            },
         }
     }
 
@@ -614,7 +654,7 @@ pub fn compute_docked_rail_slide_geometry(
         let rp = sanitize_non_neg(right_pad);
         let rd = sanitize_non_neg(right_drawer_w);
         let live_usable_w = (vw - clip_w - rd - lp - rp).max(0.0);
-        Some(live_usable_w.min(MAIN_COLUMN_MAX_WIDTH_PX))
+        Some(live_usable_w.min(crate::ui::theme::column_width()))
     } else {
         None
     };
@@ -859,9 +899,9 @@ pub fn compute_docked_pane_slides(input: DockedPaneSlideInput) -> DockedPaneSlid
         || input.live_view_animating;
 
     let live_usable = (remaining_center_w - 2.0 * content_pad_x).max(0.0);
-    let column_w = live_usable.min(MAIN_COLUMN_MAX_WIDTH_PX);
+    let column_w = live_usable.min(crate::ui::theme::column_width());
     let (locked_column_w, locked_column_margin_left) = if any_animating {
-        let margin_left = ((live_usable - column_w) * 0.5).max(0.0);
+        let margin_left = ((live_usable - column_w) * crate::ui::theme::column_share()).max(0.0);
         (Some(column_w), Some(margin_left))
     } else {
         (None, None)

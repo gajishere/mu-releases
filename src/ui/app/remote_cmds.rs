@@ -544,14 +544,15 @@ pub(super) struct MediaJob {
     globs: Vec<String>,
 }
 
-/// `media{src}`: only a picture the transcript really shows is ever opened. Touches no file.
-pub(super) fn media_job(sess: &Session, src: &str, globs: &[String]) -> Result<MediaJob, Value> {
+/// `media{src}`: only a picture the transcript or an open question (`asked`) really shows is ever
+/// opened. Touches no file.
+pub(super) fn media_job(sess: &Session, asked: &[&str], src: &str, globs: &[String]) -> Result<MediaJob, Value> {
     if matches!(media::resolve(src, None), Source::Web(_)) {
         return Err(err_reply("not_local"));
     }
     // A Markdown parser on the phone may hand back `%20` for a space.
     let decoded = media::percent_decode(src);
-    let listed = [src, decoded.as_str()].into_iter().find(|s| shows_picture(sess, s));
+    let listed = [src, decoded.as_str()].into_iter().find(|s| asked.contains(s) || shows_picture(sess, s));
     let wd = sess.has_folder().then_some(sess.working_dir.as_str());
     match listed.map(|s| media::resolve(s, wd)) {
         Some(Source::File(path))
@@ -898,7 +899,9 @@ impl MuApp {
             "media" => {
                 let src = params.get("src").and_then(Value::as_str).unwrap_or("");
                 let globs = crate::backend::pi::parse_protected_globs(&self.config.safety.protected_globs);
-                match media_job(self.active_session(), src, &globs) {
+                let asked = self.pending_questions.get(&self.active_session().id);
+                let asked: Vec<&str> = asked.iter().flat_map(|q| &q.items).flat_map(|i| &i.pictures).map(String::as_str).filter(|s| !s.is_empty()).collect();
+                match media_job(self.active_session(), &asked, src, &globs) {
                     Err(reply) => reply,
                     Ok(job) => {
                         // The reply is made where this command's answer is sent.
@@ -1539,7 +1542,8 @@ pub(super) mod tests {
         s.entries.push(FlightEntry::SystemNote { text: note.clone(), is_error: false });
         s.entries.push(prompt("p", "look\n[Attached: <C:/shots/b.jpg>, a.txt]"));
         let globs = vec![".env*".to_string()];
-        let get = |src: &str| media_job(&s, src, &globs);
+        let get = |src: &str| media_job(&s, &["C:/asked/look.png"], src, &globs);
+        assert!(get("C:/asked/look.png").is_ok(), "a picture in an open question");
         let why = |src: &str| get(src).unwrap_err()["error"].clone();
 
         // Listed: an answer (also percent-encoded), a note, an attachment.

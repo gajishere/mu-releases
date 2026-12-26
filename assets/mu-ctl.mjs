@@ -20,6 +20,8 @@
  *   set_default_template '{"name":"J'\''s"}'   (or '{"name":null}' to clear)
  *   update_settings      '{"global_max_workers":6,...}'
  *   ask_question         '{"question":"Which DB?","header":"Database","options":[{"label":"SQLite","description":"Zero setup","recommended":true},"Postgres"],"multi_select":false}'
+ *                                               (an option can carry "picture":"C:/full/path.png": the pictures are shown in the
+ *                                               card, on this PC and on the phone)
  *   ask_secret           '{"name":"STRIPE_KEY","why":"to test the checkout"}'
  *                                               (a hidden box for a key or password; you get back only that it was saved
  *                                               and how to use it by name. "replace":true asks again for one already saved)
@@ -53,6 +55,8 @@
  *                                               runs it in the same folder, listed under this session; nothing starts by itself)
  *   switch_folder        '{"folder":"C:/full/path"}'  (asks the user, with a card once the turn ends, to move this session there;
  *                                               if they accept, the agent is started again in that folder)
+ *   offer_workers                               (for the Mu Design add-on in a setup without workers: once the turn ends, a card
+ *                                               asks the user whether to add some, and the agent is started again)
  *   suggest_reply        '{"text":"Yes, build both"}'   (Tab-to-accept reply in Mu's empty composer)
  *   update_checklist     '{"steps":[{"title":"Inspect auth flow","status":"done"},{"title":"Fix token refresh","status":"in_progress"}]}'
  */

@@ -12,6 +12,16 @@ mod config;
 #[path = "../../src/research.rs"]
 mod research;
 
+/// `config.rs` asks for the Mu Design add-on, which the playground does not have.
+mod mu_design {
+    pub fn is_on() -> bool {
+        false
+    }
+    pub fn skills_root() -> std::path::PathBuf {
+        std::path::PathBuf::new()
+    }
+}
+
 #[allow(dead_code)]
 #[path = "../../src"]
 mod shared {

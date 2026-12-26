@@ -618,12 +618,13 @@ fn render_code_lines(lines: &[CachedLine], p: &OledPalette, code_font: &str) -> 
         .py_2()
         .px_2p5()
         .font_family(code_font.to_string())
-        .text_size(px(12.))
-        .line_height(px(18.))
+        .text_size(crate::ui::theme::ts(12.))
+        .line_height(crate::ui::theme::code_line())
         .text_color(p.ink_1)
         .flex()
         .items_start()
-        .gap_2p5();
+        .gap_2p5()
+        .map(|d| crate::ui::theme::letters(d, crate::ui::theme::tokens::Area::Code));
 
     if lines.is_empty() {
         return base
@@ -632,9 +633,9 @@ fn render_code_lines(lines: &[CachedLine], p: &OledPalette, code_font: &str) -> 
                     .w(px(28.))
                     .flex_shrink_0()
                     .text_right()
-                    .text_size(px(11.))
-                    .line_height(px(18.))
-                    .text_color(p.ink_3)
+                    .text_size(crate::ui::theme::ts(11.))
+                    .line_height(crate::ui::theme::code_line())
+                    .text_color(p.ui.line_numbers.unwrap_or(p.ink_3))
                     .child("1"),
             )
             .child(div().whitespace_nowrap().child(" "));
@@ -643,20 +644,21 @@ fn render_code_lines(lines: &[CachedLine], p: &OledPalette, code_font: &str) -> 
     let gutter = gutter_numbers_block(lines.len());
     let (joined_text, highlights) = cached_joined_code(lines, p);
 
-    base.child(
+    let numbers = crate::ui::theme::flag(crate::ui::theme::tokens::Area::Code, crate::ui::theme::tokens::Role::ShowNumbers) != Some(false);
+    base.when(numbers, |d| d.child(
         div()
             .w(px(28.))
             .flex_shrink_0()
             .text_right()
-            .text_size(px(11.))
-            .line_height(px(18.))
-            .text_color(p.ink_3)
+            .text_size(crate::ui::theme::ts(11.))
+            .line_height(crate::ui::theme::code_line())
+            .text_color(p.ui.line_numbers.unwrap_or(p.ink_3))
             .child(gutter),
-    )
+    ))
     .child(
         div()
             .whitespace_nowrap()
-            .line_height(px(18.))
+            .line_height(crate::ui::theme::code_line())
             .child(StyledText::new(joined_text).with_highlights(highlights)),
     )
 }
@@ -683,6 +685,9 @@ impl MuApp {
         code_font: &str,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let _area = crate::ui::theme::enter(crate::ui::theme::tokens::Area::Code);
+        let own = self.palette();
+        let p = if crate::ui::theme::active() { &own } else { p };
         let block_key = code_block_key(sid, entry_idx, seg_i);
         let is_copied = self.copied_code_key.as_deref() == Some(block_key.as_str());
         let lang_lbl = if lang.is_empty() {
@@ -717,7 +722,7 @@ impl MuApp {
             .w_full()
             .px_2p5()
             .py_1p5()
-            .bg(p.bg_2)
+            .bg(p.ui.header.unwrap_or(p.bg_2))
             .rounded_t(crate::ui::palette::corner(7.))
             .when(show_body, |d| d.border_b_1().border_color(p.line))
             .when(!show_body, |d| d.rounded_b(crate::ui::palette::corner(7.)))
@@ -764,7 +769,7 @@ impl MuApp {
                             .py(px(1.5))
                             .rounded(crate::ui::palette::corner(4.))
                             .bg(p.bg_3)
-                            .text_size(px(10.5))
+                            .text_size(crate::ui::theme::ts(10.5))
                             .font_medium()
                             .text_color(p.ink_2)
                             .child(lang_lbl),
@@ -773,7 +778,7 @@ impl MuApp {
                         d.child(
                             div()
                                 .flex_shrink_0()
-                                .text_size(px(11.))
+                                .text_size(crate::ui::theme::ts(11.))
                                 .text_color(p.ink_3)
                                 .child(if is_folded && !show_preview {
                                     format!("{label} · collapsed")
@@ -798,11 +803,11 @@ impl MuApp {
                             .py(px(2.5))
                             .rounded(crate::ui::palette::corner(5.))
                             .cursor_pointer()
-                            .text_size(px(11.))
+                            .text_size(crate::ui::theme::ts(11.))
                             .font_medium()
                             .text_color(p.ink_2)
                             .hover(|s| s.bg(p.hover).text_color(p.ink_1))
-                            .active(|s| s.opacity(0.76))
+                            .active(|s| crate::ui::theme::press(s, 0.76))
                             .on_mouse_down(
                                 MouseButton::Left,
                                 cx.listener(move |this, _, window, cx| {
@@ -834,7 +839,7 @@ impl MuApp {
                             .gap_1()
                             .cursor_pointer()
                             .hover(|s| s.bg(p.hover))
-                            .active(|s| s.opacity(0.76))
+                            .active(|s| crate::ui::theme::press(s, 0.76))
                             .on_mouse_down(
                                 MouseButton::Left,
                                 cx.listener(move |this, _, window, cx| {
@@ -909,7 +914,7 @@ impl MuApp {
                             )
                             .child(
                                 div()
-                                    .text_size(px(11.))
+                                    .text_size(crate::ui::theme::ts(11.))
                                     .font_medium()
                                     .text_color(if is_copied { p.signal } else { p.ink_2 })
                                     .child(if is_copied { "Copied" } else { "Copy" }),
@@ -925,6 +930,8 @@ impl MuApp {
             .bg(p.bg_1)
             .border_1()
             .border_color(p.line_strong)
+            .relative()
+            .map(|d| crate::ui::theme::skin(d, crate::ui::theme::tokens::Area::Code))
             .overflow_hidden()
             .flex()
             .flex_col()
@@ -992,7 +999,7 @@ impl MuApp {
                         )
                         .child(
                             div()
-                                .text_size(px(11.))
+                                .text_size(crate::ui::theme::ts(11.))
                                 .text_color(p.ink_3)
                                 .child(format!(
                                     "{remaining} more {}",
@@ -1001,7 +1008,7 @@ impl MuApp {
                         )
                         .child(
                             div()
-                                .text_size(px(11.))
+                                .text_size(crate::ui::theme::ts(11.))
                                 .font_medium()
                                 .text_color(p.ink_2)
                                 .child("Expand"),
@@ -1019,12 +1026,12 @@ impl MuApp {
         lines: &[String],
         p: &OledPalette,
     ) -> AnyElement {
-        let code_font = self.config.appearance.code_font.clone();
+        let code_font = self.appearance().code_font.clone();
         let mut rows = div()
             .min_w_full()
             .py_1p5()
             .font_family(code_font)
-            .text_size(px(11.5))
+            .text_size(crate::ui::theme::ts(11.5))
             .line_height(px(18.))
             .flex()
             .flex_col();
@@ -1250,8 +1257,8 @@ impl MuApp {
         let vp_w: f32 = vp_bounds.size.width.into();
         let vp_h: f32 = vp_bounds.size.height.into();
         let offset_y: f32 = self.flight_scroll_handle.offset().y.into();
-        let density = self.config.appearance.density;
-        let font_scale = self.config.appearance.font_scale;
+        let density = self.appearance().density;
+        let font_scale = self.appearance().font_scale;
 
         let mut m = self.transcript.layout_metrics.borrow_mut();
         if m.session_id != sess.id {
@@ -1513,7 +1520,7 @@ impl MuApp {
         let anim_sid = self.active_session().id.clone();
         let animate = should_animate_scroll(
             self.motion().is_reduced(),
-            self.config.appearance.animation_feel == AnimationFeel::Instant,
+            self.appearance().animation_feel == AnimationFeel::Instant,
         );
 
         let start_y: f32 = self.flight_scroll_handle.offset().y.into();
@@ -2117,10 +2124,10 @@ impl MuApp {
             .items_center()
             .gap_1()
             .cursor_pointer()
-            .text_size(px(11.))
+            .text_size(crate::ui::theme::ts(11.))
             .text_color(p.ink_3)
             .hover(|s| s.bg(p.hover).text_color(p.ink_1))
-            .active(|s| s.opacity(0.76))
+            .active(|s| crate::ui::theme::press(s, 0.76))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, _, window, cx| {
@@ -2183,7 +2190,7 @@ impl MuApp {
             .gap_2()
             .cursor_pointer()
             .hover(|s| s.bg(p.hover))
-            .active(|s| s.opacity(0.82))
+            .active(|s| crate::ui::theme::press(s, 0.82))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, _, window, cx| {
@@ -2211,7 +2218,7 @@ impl MuApp {
                     .child(
                         div()
                             .flex_shrink_0()
-                            .text_size(px(11.5))
+                            .text_size(crate::ui::theme::ts(11.5))
                             .font_medium()
                             .text_color(p.ink_1)
                             .child(summary.role),
@@ -2221,7 +2228,7 @@ impl MuApp {
                             .flex_1()
                             .min_w_0()
                             .truncate()
-                            .text_size(px(11.5))
+                            .text_size(crate::ui::theme::ts(11.5))
                             .text_color(p.ink_3)
                             .child(summary.first_line),
                     ),
@@ -2239,7 +2246,7 @@ impl MuApp {
                                 .py(px(1.))
                                 .rounded(crate::ui::palette::corner(4.))
                                 .bg(p.bg_2)
-                                .text_size(px(10.5))
+                                .text_size(crate::ui::theme::ts(10.5))
                                 .font_medium()
                                 .text_color(p.ink_2)
                                 .child(tb),
@@ -2248,14 +2255,14 @@ impl MuApp {
                     .when_some(meta_label, |d, meta| {
                         d.child(
                             div()
-                                .text_size(px(10.5))
+                                .text_size(crate::ui::theme::ts(10.5))
                                 .text_color(p.ink_3)
                                 .child(meta),
                         )
                     })
                     .child(
                         div()
-                            .text_size(px(11.))
+                            .text_size(crate::ui::theme::ts(11.))
                             .font_medium()
                             .text_color(p.ink_2)
                             .child("Expand"),
@@ -2286,7 +2293,7 @@ impl MuApp {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let armed = self.ensure_approval_arm_state(session_id, &req.id, cx);
-        let code_font = self.config.appearance.code_font.clone();
+        let code_font = self.appearance().code_font.clone();
         let title = if req.title.trim().is_empty() {
             "Approve command".to_string()
         } else {
@@ -2398,7 +2405,7 @@ impl MuApp {
                             )
                             .child(
                                 div()
-                                    .text_size(px(12.5))
+                                    .text_size(crate::ui::theme::ts(12.5))
                                     .font_semibold()
                                     .text_color(p.ink_1)
                                     .child(title),
@@ -2411,7 +2418,7 @@ impl MuApp {
                             .py(px(1.5))
                             .rounded(crate::ui::palette::corner(4.))
                             .bg(badge_bg)
-                            .text_size(px(10.5))
+                            .text_size(crate::ui::theme::ts(10.5))
                             .font_medium()
                             .text_color(badge_fg)
                             .child(badge_label),
@@ -2496,7 +2503,7 @@ impl MuApp {
                                         .flex_col()
                                         .items_start()
                                         .font_family(code_font)
-                                        .text_size(px(12.))
+                                        .text_size(crate::ui::theme::ts(12.))
                                         .line_height(px(APPROVAL_CMD_LINE_HEIGHT_PX))
                                         .text_left()
                                         .text_color(p.ink_1)
@@ -2852,7 +2859,7 @@ impl MuApp {
                     )
                     .child(
                         div()
-                            .text_size(px(11.))
+                            .text_size(crate::ui::theme::ts(11.))
                             .text_color(p.ink_3)
                             .child("Paused until you choose"),
                     ),
@@ -2879,6 +2886,7 @@ impl MuApp {
     /// Compact sticky notice above the composer when a pending approval card is scrolled out of
     /// view. Pointer only ("Approval needed" + "Show"), never a second set of approve buttons.
     pub(super) fn render_approval_sticky_notice(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let _area = crate::ui::theme::enter(crate::ui::theme::tokens::Area::Questions);
         // The Research view shows the card itself.
         if self.research_is_open() {
             return None;
@@ -2944,7 +2952,7 @@ impl MuApp {
                         .child(
                             div()
                                 .flex_shrink_0()
-                                .text_size(px(11.5))
+                                .text_size(crate::ui::theme::ts(11.5))
                                 .font_semibold()
                                 .text_color(accent_ink)
                                 .child("Approval needed"),
@@ -2955,7 +2963,7 @@ impl MuApp {
                                     .flex_1()
                                     .min_w_0()
                                     .truncate()
-                                    .text_size(px(11.5))
+                                    .text_size(crate::ui::theme::ts(11.5))
                                     .text_color(p.ink_1)
                                     .child(preview),
                             )
@@ -2984,7 +2992,7 @@ impl MuApp {
                         }))
                         .child(
                             div()
-                                .text_size(px(11.))
+                                .text_size(crate::ui::theme::ts(11.))
                                 .font_medium()
                                 .text_color(p.ink_1)
                                 .child("Show"),
@@ -3065,6 +3073,7 @@ impl MuApp {
         right_pad: f32,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
+        let _area = crate::ui::theme::enter(crate::ui::theme::tokens::Area::Chat);
         const PITCH: f32 = 10.0;
         const REST_W: f32 = 10.0;
         const ACTIVE_W: f32 = 14.0;
@@ -3233,7 +3242,7 @@ impl MuApp {
                     .child(cover())
                     .child(
                         div()
-                            .text_size(px(12.5))
+                            .text_size(crate::ui::theme::ts(12.5))
                             .font_medium()
                             .text_color(p.ink_1)
                             .child(title),
@@ -3241,7 +3250,7 @@ impl MuApp {
                     .when(!reply.is_empty(), |d| {
                         d.child(
                             div()
-                                .text_size(px(12.))
+                                .text_size(crate::ui::theme::ts(12.))
                                 .line_height(px(17.))
                                 .text_color(p.ink_2)
                                 .child(reply),
@@ -3271,6 +3280,7 @@ impl MuApp {
         right_pad: f32,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
+        let _area = crate::ui::theme::enter(crate::ui::theme::tokens::Area::Chat);
         let sess = self.active_session();
         let offset_y: f32 = self.flight_scroll_handle.offset().y.into();
         let max_y: f32 = self.flight_scroll_handle.max_offset().y.into();
@@ -3310,7 +3320,7 @@ impl MuApp {
                     .gap_1p5()
                     .cursor_pointer()
                     .hover(move |s| s.bg(hover_bg))
-                    .active(|s| s.opacity(0.78))
+                    .active(|s| crate::ui::theme::press(s, 0.78))
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(|this, _, window, cx| {
@@ -3322,7 +3332,7 @@ impl MuApp {
                     .child(div().w(px(5.5)).h(px(5.5)).rounded_full().bg(p.signal))
                     .child(
                         div()
-                            .text_size(px(11.))
+                            .text_size(crate::ui::theme::ts(11.))
                             .font_medium()
                             .text_color(accent_ink)
                             .child("Decision"),
@@ -3367,7 +3377,7 @@ impl MuApp {
                     .justify_center()
                     .cursor_pointer()
                     .hover(move |s| s.bg(hover_bg))
-                    .active(|s| s.opacity(0.78))
+                    .active(|s| crate::ui::theme::press(s, 0.78))
                     .tooltip(move |window, cx| {
                         Tooltip::new(if working {
                             "Still working · jump to latest"

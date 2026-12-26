@@ -432,6 +432,7 @@ impl MuApp {
     // ---------- the window ----------
 
     pub(super) fn render_setup(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let _area = crate::ui::theme::enter(crate::ui::theme::tokens::Area::Dialogs);
         crate::ui::live_layer::retain_mounted_views(cx.entity_id(), &[]);
         crate::ui::live_layer::paint_inline();
         if !self.setup.focus.contains_focused(window, cx) {
@@ -653,11 +654,11 @@ impl MuApp {
                     .rounded(crate::ui::palette::corner(5.))
                     .border_1()
                     .border_color(if on { p.signal } else { p.ink_3 })
-                    .when(on, |d| d.bg(p.signal))
+                    .when(on, |d| d.bg(p.ui.accent))
                     .flex()
                     .items_center()
                     .justify_center()
-                    .when(on, |d| d.child(svg().path("icons/check.svg").size(px(13.)).text_color(p.signal_fg)));
+                    .when(on, |d| d.child(svg().path("icons/check.svg").size(px(13.)).text_color(p.ui.accent_fg)));
                 let right = div()
                     .flex()
                     .items_center()
@@ -756,9 +757,9 @@ impl MuApp {
         let look = &self.config.appearance;
         let r = px(look.corner_style.radius_px());
         let gap = match look.density {
-            UiDensity::Compact => 3.,
+            UiDensity::Compact | UiDensity::Ultra => 3.,
             UiDensity::Default => 5.,
-            UiDensity::Relaxed => 8.,
+            UiDensity::Relaxed | UiDensity::Spacious => 8.,
         };
         let session = |name: &'static str, on: bool| {
             div().px(px(8.)).py(px(gap)).rounded(r).text_size(self.fs(12.)).text_color(if on { p.ink_1 } else { p.ink_3 }).when(on, |d| d.bg(p.signal_soft)).truncate().child(name)
@@ -816,7 +817,7 @@ impl MuApp {
                             .items_center()
                             .child(div().flex_1().min_w_0().truncate().text_size(self.fs(12.)).text_color(p.ink_3).child("What next?"))
                             .child(
-                                div().size(px(22.)).rounded(r).bg(p.signal).flex().items_center().justify_center().child(svg().path("icons/arrow-up.svg").size(px(12.)).text_color(p.signal_fg)),
+                                div().size(px(22.)).rounded(r).bg(p.ui.accent).flex().items_center().justify_center().child(svg().path("icons/arrow-up.svg").size(px(12.)).text_color(p.ui.accent_fg)),
                             ),
                     ),
             )
@@ -834,12 +835,15 @@ impl MuApp {
         p: &OledPalette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let all: Vec<_> = all.into_iter().collect();
+        let of = all.len();
         let choices = all.into_iter().enumerate().map(|(i, (value, label))| {
             let on = value == now;
             a11y_option(div().id(SharedString::from(format!("setup-{name}-{label}"))), p.signal, format!("{name}: {label}"), on, true)
                 .px(px(12.))
                 .py(px(6.))
                 .when(i > 0, |d| d.border_l_1().border_color(p.line_strong))
+                .map(|d| crate::ui::theme::segment(d, i, of))
                 .bg(if on { p.bg_3 } else { p.bg_1 })
                 .text_size(self.fs(12.5))
                 .text_color(if on { p.ink_1 } else { p.ink_2 })
@@ -971,7 +975,6 @@ impl MuApp {
 
     fn setup_restyle(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut AppearanceSettings)) {
         change(&mut self.config.appearance);
-        apply_gpui_theme(&self.config.appearance, cx);
         let _ = self.save_config();
         self.setup.cheer(960);
         cx.notify();

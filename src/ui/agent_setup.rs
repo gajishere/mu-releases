@@ -565,7 +565,7 @@ impl InnerScalarTrack {
         self.from = current;
         self.target = target;
         self.start = Some(now);
-        self.duration_ms = fluid_ms;
+        self.duration_ms = fluid_ms * crate::ui::motion::speed();
     }
 
     pub fn sample(&self, now: Instant, motion: MotionSpec) -> f32 {
