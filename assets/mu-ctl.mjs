@@ -20,6 +20,9 @@
  *   set_default_template '{"name":"J'\''s"}'   (or '{"name":null}' to clear)
  *   update_settings      '{"global_max_workers":6,...}'
  *   ask_question         '{"question":"Which DB?","header":"Database","options":[{"label":"SQLite","description":"Zero setup","recommended":true},"Postgres"],"multi_select":false}'
+ *   ask_secret           '{"name":"STRIPE_KEY","why":"to test the checkout"}'
+ *                                               (a hidden box for a key or password; you get back only that it was saved
+ *                                               and how to use it by name. "replace":true asks again for one already saved)
  *   research             '{"question":"Which embedded DB fits us?","skip_plan":false,"depth":"standard","scope":"all","sites":["docs.rs"]}'
  *                                               (drafts a plan the user reviews; skip_plan sends the researchers straight out;
  *                                               depth: quick|standard|deep, scope: all|web|project)
@@ -156,7 +159,7 @@ async function main() {
 	}
 
 	const bridge = loadBridge();
-	const timeoutMs = action === "ask_question" ? 600000 : action === "make_image" ? 660000 : action === "x_search" ? 300000 : 15000;
+	const timeoutMs = action === "ask_question" || action === "ask_secret" ? 600000 : action === "make_image" ? 660000 : action === "x_search" ? 300000 : 15000;
 	const result = await postJson(
 		bridge.port,
 		bridge.token,

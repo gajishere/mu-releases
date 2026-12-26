@@ -187,6 +187,7 @@ impl MuApp {
                 items: parse_question_items(&question),
                 active_idx: 0,
                 reply: Some(tx),
+                secret: None,
             },
         );
         self.remote_tracker.mark_dirty();

@@ -284,6 +284,7 @@ pub async fn start_browser_bridge_server(
 ) -> Result<()> {
     let _ = ensure_browser_cli_script()?;
     let _ = ensure_mu_ctl_script()?;
+    crate::secrets::load();
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let port = listener.local_addr()?.port();
     let token = uuid::Uuid::new_v4().to_string();
@@ -378,7 +379,11 @@ pub async fn start_browser_bridge_server(
                             .and_then(|v| v.as_str())
                             .unwrap_or("default")
                             .to_string();
-                        if req.get("kind").and_then(|v| v.as_str()) == Some("mu_control") {
+                        let kind = req.get("kind").and_then(|v| v.as_str());
+                        if kind == Some("mu_secret") {
+                            // Answered here, not through mu-ctl: its calls run without asking the user.
+                            crate::secrets::bridge_reply(&sid, &req)
+                        } else if kind == Some("mu_control") {
                             let action = req
                                 .get("action")
                                 .and_then(|v| v.as_str())
@@ -388,7 +393,7 @@ pub async fn start_browser_bridge_server(
                                 .get("params")
                                 .cloned()
                                 .unwrap_or_else(|| json!({}));
-                            let wait_secs = if action.eq_ignore_ascii_case("ask_question") {
+                            let wait_secs = if action.eq_ignore_ascii_case("ask_question") || action.eq_ignore_ascii_case("ask_secret") {
                                 600
                             } else if action.eq_ignore_ascii_case("make_image") {
                                 660

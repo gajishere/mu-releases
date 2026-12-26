@@ -2,6 +2,14 @@
 
 All notable changes to mu are listed here. Versions follow [semantic versioning](https://semver.org).
 
+## 0.5.11 (2026-12-26)
+
+### New
+- **Give agents a key without showing it.** Type `/secret STRIPE_KEY` and paste the key into a hidden box. Agents use it by name: mu fills it in for the command that needs it and hides it in the output. An agent that needs a key can open the box itself. A key is forgotten when mu closes, or kept encrypted on your PC for that project. This prevents accidental leaks; it can't stop an agent that sets out to read the key.
+
+### Fixes
+- **Enter sends your message to Neko.** The chat box kept the key to itself, so nothing was sent.
+
 ## 0.5.10 (2026-12-26)
 
 ### Better

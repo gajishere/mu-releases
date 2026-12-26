@@ -186,9 +186,12 @@ class _QuestionCardBodyState extends State<QuestionCardBody> {
               enabled: !_busy && connected,
               style: MuText.body,
               cursorColor: MuColors.ink1,
+              obscureText: q.secret,
+              autocorrect: !q.secret,
+              enableSuggestions: !q.secret,
               onChanged: (_) => setState(() {}),
               decoration: InputDecoration(
-                hintText: 'Or type your own answer',
+                hintText: q.secret ? 'Paste the key or password' : 'Or type your own answer',
                 hintStyle: MuText.body.copyWith(color: MuColors.ink3),
                 isDense: true,
                 filled: true,

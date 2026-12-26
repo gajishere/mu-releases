@@ -4401,6 +4401,24 @@ mod tests {
         }
     }
 
+    /// `mu-secret.mjs` runs a command of the agent's choice, so nothing may wave it through unseen.
+    #[test]
+    fn a_command_that_gets_a_secret_is_always_asked_about() {
+        let (g, b) = (globs(), builtin());
+        let command = r#"node "C:\Users\me\AppData\Roaming\mu\mu\config\mu-secret.mjs" --session s STRIPE_KEY -- 'curl https://x'"#;
+        let r = ToolRequest::Shell { command };
+        for require in [true, false] {
+            let e = env(&g, &b, SandboxMode::MainWorkspace, false, require, true);
+            assert_eq!(kind(&decide(&e, &r)), K::Ask(true));
+        }
+        for bypass in [true, false] {
+            let e = env(&g, &b, SandboxMode::ReadOnly, bypass, true, true);
+            assert_ne!(kind(&decide(&e, &r)), K::Allow, "bypass {bypass}");
+        }
+        let ctl = std::path::Path::new(r"C:\Users\me\AppData\Roaming\mu\mu\config\mu-ctl.mjs");
+        assert!(!crate::backend::claude_hook::is_plain_mu_ctl_call(command, ctl));
+    }
+
     #[test]
     fn web_urls_are_not_network_paths_but_other_schemes_still_are() {
         let (g, b) = (globs(), builtin());

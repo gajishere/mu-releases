@@ -49,6 +49,7 @@ fn question(id: &str, option: &str) -> PendingQuestion {
         }],
         active_idx: 0,
         reply: None,
+        secret: None,
     }
 }
 

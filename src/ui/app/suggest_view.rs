@@ -396,6 +396,7 @@ impl MuApp {
             SlashCommandId::Export => self.export_session_markdown(cx),
             SlashCommandId::Review => self.trigger_diff_review(cx),
             SlashCommandId::Check => self.check_active_work(cx),
+            SlashCommandId::Secret => self.open_secret_box("", "", window, cx),
             SlashCommandId::Skill { .. } => {}
         }
     }
@@ -757,6 +758,7 @@ impl MuApp {
                     SlashCommandId::Fork | SlashCommandId::Review => "icons/branch.svg",
                     SlashCommandId::Plan => "icons/compose.svg",
                     SlashCommandId::Check => "icons/check.svg",
+                    SlashCommandId::Secret => "icons/muted.svg",
                     SlashCommandId::Chat => "icons/chat.svg",
                     SlashCommandId::Research => "icons/search.svg",
                     SlashCommandId::Browser => "icons/browser.svg",

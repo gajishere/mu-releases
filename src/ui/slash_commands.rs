@@ -16,6 +16,7 @@ pub enum SlashCommandId {
     Export,
     Review,
     Check,
+    Secret,
     Skill { name: String, source: String },
 }
 
@@ -105,6 +106,7 @@ pub fn resolve_typed_slash(raw_text: &str, skills: &[SlashSkill]) -> TypedSlashR
         "export" => Some(SlashCommandId::Export),
         "review" if !has_skill_named(skills, "review") => Some(SlashCommandId::Review),
         "check" if !has_skill_named(skills, "check") => Some(SlashCommandId::Check),
+        "secret" if !has_skill_named(skills, "secret") => Some(SlashCommandId::Secret),
         _ => None,
     };
     if let Some(id) = builtin {
@@ -227,6 +229,14 @@ pub fn build_slash_catalog(skills: &[SlashSkill]) -> Vec<SlashCommandEntry> {
             "/check",
             "Run this project's tests, or /check with <command>",
             &["test", "proof", "verify"],
+        ));
+    }
+    if !has_skill_named(skills, "secret") {
+        out.push(SlashCommandEntry::builtin(
+            SlashCommandId::Secret,
+            "/secret",
+            "Give agents a key or password they can use but never see",
+            &["key", "password", "token", "env"],
         ));
     }
 
@@ -374,15 +384,16 @@ mod tests {
                 "/export",
                 "/review",
                 "/check",
+                "/secret",
                 "/impeccable",
                 "/git-sync",
             ]
         );
         // Built-ins act immediately; skills insert for editing.
-        assert!(commands[..11].iter().all(|c| !c.inserts_for_editing));
-        assert!(commands[11..].iter().all(|c| c.inserts_for_editing));
-        assert_eq!(commands[11].tag, "claude");
-        assert_eq!(commands[12].tag, "skill");
+        assert!(commands[..12].iter().all(|c| !c.inserts_for_editing));
+        assert!(commands[12..].iter().all(|c| c.inserts_for_editing));
+        assert_eq!(commands[12].tag, "claude");
+        assert_eq!(commands[13].tag, "skill");
 
         assert_eq!(matching_commands(&catalog, "   "), commands);
         assert_eq!(matching_commands(&catalog, "/"), commands);
@@ -417,9 +428,9 @@ mod tests {
         });
         let catalog = build_slash_catalog(&skills);
 
-        // "s": /sync (name prefix) must beat alias prefixes (summarize/split/save) and /bypass (name substring).
+        // "s": /secret and /sync (name prefix) must beat alias prefixes (summarize/split/save) and /bypass (name substring).
         let s_results = matching_commands(&catalog, "s");
-        assert_eq!(s_results[0].name, "/sync");
+        assert_eq!([&*s_results[0].name, &*s_results[1].name], ["/secret", "/sync"]);
         let bypass_pos = s_results
             .iter()
             .position(|c| c.id == SlashCommandId::Bypass)

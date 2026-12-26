@@ -543,6 +543,7 @@ class QuestionItem extends MuModel {
     this.header = '',
     this.descriptions = const <String>[],
     this.recommended,
+    this.secret = false,
   });
   final String question, header;
 
@@ -551,8 +552,11 @@ class QuestionItem extends MuModel {
   final bool multiSelect;
   final int? recommended;
 
+  /// A key or password: what is typed stays hidden.
+  final bool secret;
+
   @override
-  List<Object?> get props => [question, options, multiSelect, header, descriptions, recommended];
+  List<Object?> get props => [question, options, multiSelect, header, descriptions, recommended, secret];
 }
 
 class Question extends MuModel {
@@ -575,6 +579,7 @@ class Question extends MuModel {
           header: asStr(i['header']),
           descriptions: [for (final d in asList(i['descriptions'])) asStr(d)],
           recommended: i['recommended'] == null ? null : asInt(i['recommended']),
+          secret: asBool(i['secret']),
         ),
     ];
     if (items.isEmpty) return null;

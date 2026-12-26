@@ -566,6 +566,7 @@ fn question_scene() -> Scene<'static> {
         ],
         active_idx: 0,
         reply: None,
+        secret: None,
     });
     sc.attention = Attention {
         seq: 6,
@@ -836,6 +837,7 @@ fn pathological_snapshot_never_exceeds_the_budget() {
             .collect(),
         active_idx: 0,
         reply: None,
+        secret: None,
     });
     let line = sc.json_string();
     assert!(line.len() <= REMOTE_SNAPSHOT_BUDGET, "{} bytes", line.len());

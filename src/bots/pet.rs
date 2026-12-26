@@ -909,6 +909,11 @@ fn click_button(i: usize) {
 }
 
 unsafe extern "system" fn edit_proc(win: HWND, msg: u32, wp: WPARAM, lp: LPARAM, _: usize, _: usize) -> LRESULT {
+    // A box with several lines keeps Enter to itself: it never reaches the panel as a command.
+    if msg == WM_KEYDOWN && wp.0 == 0x0D {
+        send_text();
+        return LRESULT(0);
+    }
     // SAFETY: passes the message on unchanged.
     let r = unsafe { DefSubclassProc(win, msg, wp, lp) };
     // SAFETY: a control of this thread.
@@ -937,7 +942,6 @@ unsafe extern "system" fn panel_proc(win: HWND, msg: u32, wp: WPARAM, lp: LPARAM
         WM_ERASEBKGND => return LRESULT(1),
         WM_MOUSEWHEEL => scroll_by(win, -((wp.0 >> 16) as i16 as i32) * s(60) / 120),
         WM_COMMAND => match (wp.0 & 0xffff, wp.0 >> 16 & 0xffff) {
-            (1, _) => send_text(), // Enter
             (2, _) => { // Esc
                 // SAFETY: a window of this thread.
                 let _ = unsafe { DestroyWindow(win) };

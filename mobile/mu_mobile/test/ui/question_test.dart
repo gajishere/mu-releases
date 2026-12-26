@@ -80,4 +80,19 @@ void main() {
     expectNoException(t);
     await rig.shutdown(t);
   });
+
+  testWidgets('a key is hidden while it is typed', (t) async {
+    final rig = Rig();
+    final question = Question.parse({
+      'id': 's-1',
+      'items': [
+        {'question': 'The agent needs STRIPE_KEY.', 'secret': true},
+      ],
+    })!;
+    await pumpWidgetUnderCore(t, rig, QuestionCardBody(question: question, sessionId: 's'));
+    final field = t.widget<TextField>(find.byType(TextField));
+    expect(field.obscureText, isTrue);
+    expect(field.enableSuggestions, isFalse);
+    await rig.shutdown(t);
+  });
 }

@@ -1282,6 +1282,7 @@ pub async fn run_chain(
               node \"{}\" --session {} <action> ['<json>'] # allow-shell\n\
             - Settings, subagent setups and templates, when the user asks about them: `state`, `transcript`, `set_chain`, `add_stage`, `update_stage`, `remove_stage`, `save_template`, `apply_template`, `delete_template`, `set_default_template`, `update_settings`. Safety settings are the user's alone, and no stage's sandbox can be widened.\n\
             - `ask_question`: whenever the user must choose, instead of asking in prose. Shows a card and waits for the answer. `{{\"question\":\"...\",\"header\":\"Short topic\",\"options\":[{{\"label\":\"A\",\"description\":\"what picking it means\",\"recommended\":true}},{{\"label\":\"B\",\"description\":\"...\"}}],\"multi_select\":false}}` (2-4 options, recommended first; `{{\"questions\":[...]}}` for up to 4). Don't ask what the code or a sensible default decides.\n\
+            - `ask_secret` `{{\"name\":\"STRIPE_KEY\",\"why\":\"to test the checkout\"}}`: when the work needs a key, token or password you don't have. Never ask for one in chat or have the user paste it into a file. Opens a hidden box and waits (10-minute timeout); you get the name and how to use it, never the value.\n\
             - `suggest_reply` `{{\"text\":\"Yes, build both\"}}`: before ending a turn on a question or proposed next step, the reply you expect.\n\
             - `suggest_task` `{{\"title\":\"Short name\",\"why\":\"one line\",\"prompt\":\"...\"}}`: a job worth its own session: one you notice that is outside this request, or one the user wants done separately. Shows a card; Start runs it in this folder, listed under this session. `prompt` must stand alone (write an apostrophe as \\u0027). Never for part of the current request or files you are changing, and don't do the job here too.\n\
             - `switch_folder` `{{\"folder\":\"C:/full/path\"}}`: when the work belongs in another folder than this session's, or it has none. Asks the user with a card once your turn ends, so say in one line why and end it; if they accept, you go on there. Don't send them to do it by hand.\n\
@@ -1295,6 +1296,8 @@ pub async fn run_chain(
     } else {
         String::new()
     };
+    crate::secrets::bind(&session_id, if has_folder { &working_dir } else { std::path::Path::new("") });
+    let mu_ctl_note = if chat { mu_ctl_note } else { mu_ctl_note + &crate::secrets::note(&session_id) };
     let mu_ctl_note = if chat || research { mu_ctl_note } else { mu_ctl_note + crate::code_map::MAP_RULE };
 
     // Whether `enforce_delegation` really applies to this Lead (computed once per run). Mirrors

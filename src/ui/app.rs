@@ -130,6 +130,7 @@ mod markdown_cache;
 mod media_view;
 mod cleanup_view;
 mod proof_view;
+mod secret_view;
 mod side_tasks;
 mod cached_views;
 pub mod perf_bench;
@@ -176,6 +177,8 @@ struct PendingQuestion {
     items: Vec<QuestionPromptItem>,
     active_idx: usize,
     reply: Option<tokio::sync::oneshot::Sender<serde_json::Value>>,
+    /// Set for a key or password (see `secret_view`): its name, or empty when the user types that too.
+    secret: Option<String>,
 }
 
 struct ActiveRun {
@@ -855,6 +858,9 @@ pub struct MuApp {
     question_other_input: Entity<InputState>,
     /// Set when the shared "Other" input must be emptied; consumed in `render` (needs a Window).
     question_other_dirty: bool,
+    secret_name_input: Entity<InputState>,
+    secret_value_input: Entity<InputState>,
+    secret_keep: bool,
     /// Synced animation clock start time for the current `session_switch` zero-draw transition.
     session_switch_scene_start: Option<(u64, f32)>,
     /// Persistent LRU pool of `TextViewState` entities & preprocessed Markdown text.
@@ -991,6 +997,8 @@ impl MuApp {
             cx.new(|cx| InputState::new(window, cx).placeholder("Search models or type custom ID…"));
         let question_other_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("Other (type custom answer + Enter)…"));
+        let secret_name_input = cx.new(|cx| InputState::new(window, cx).placeholder("Name, like STRIPE_KEY"));
+        let secret_value_input = cx.new(|cx| InputState::new(window, cx).placeholder("Paste the key or password").masked(true));
         let palette_search_input = cx.new(|cx| {
             InputState::new(window, cx)
                 .placeholder("Search commands, templates, sessions, themes…")
@@ -1369,6 +1377,16 @@ impl MuApp {
                 }
             },
         ));
+        for input in [&secret_name_input, &secret_value_input] {
+            subscriptions.push(cx.subscribe_in(input, window, |this, input, event: &InputEvent, window, cx| match event {
+                InputEvent::PressEnter { .. } if *input == this.secret_name_input => {
+                    this.secret_value_input.update(cx, |s, cx| s.focus(window, cx));
+                }
+                InputEvent::PressEnter { .. } => this.submit_secret_box(window, cx),
+                InputEvent::Change => cx.notify(),
+                _ => {}
+            }));
+        }
         subscriptions.push(cx.subscribe(&pi_bin_input, |this, state, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
                 this.config.providers.pi_bin = state.read(cx).value().to_string();
@@ -2296,6 +2314,9 @@ impl MuApp {
             footer_edges: Default::default(),
             question_other_input,
             question_other_dirty: false,
+            secret_name_input,
+            secret_value_input,
+            secret_keep: false,
             session_switch_scene_start: None,
             markdown_pool: std::cell::RefCell::new(markdown_cache::MarkdownViewPool::new()),
             media: Default::default(),
@@ -6624,7 +6645,7 @@ impl MuApp {
             }
             other => json!({
                 "ok": false,
-                "error": format!("Unknown control action `{other}`. Valid actions: state, transcript, set_chain, add_stage, update_stage, remove_stage, save_template, apply_template, delete_template, set_default_template, update_settings, ask_question, suggest_reply, suggest_task, switch_folder, update_checklist, show_media, research, research_ask, research_start, research_stop, research_check, research_pdf, research_view, research_status, new_chat, dispatch_workers, stop_worker, make_image"),
+                "error": format!("Unknown control action `{other}`. Valid actions: state, transcript, set_chain, add_stage, update_stage, remove_stage, save_template, apply_template, delete_template, set_default_template, update_settings, ask_question, ask_secret, suggest_reply, suggest_task, switch_folder, update_checklist, show_media, research, research_ask, research_start, research_stop, research_check, research_pdf, research_view, research_status, new_chat, dispatch_workers, stop_worker, make_image"),
             }),
         }
     }
@@ -6846,7 +6867,12 @@ impl MuApp {
             }
         }
 
-        let mut trimmed = raw_text.trim().to_string();
+        let mut trimmed = crate::secrets::redact(raw_text.trim()).into_owned();
+        if !crate::ui::slash_commands::has_skill_named(self.all_universal_skills(), "secret")
+            && let Some((name, value)) = crate::secrets::parse_command(raw_text.trim())
+        {
+            return self.secret_from_phone(name, value, cx);
+        }
         if !crate::ui::slash_commands::has_skill_named(self.all_universal_skills(), "research")
             && let Some(cmd) = crate::research::parse_command(&trimmed)
         {
@@ -7156,6 +7182,13 @@ impl MuApp {
                 let pending = self.pending_questions.get(&sid).map(|q| q.id.as_str());
                 if let Some(reply) = remote_sessions::question_id_check(params, pending) {
                     return reply;
+                }
+                if self.pending_questions.get(&sid).is_some_and(|q| q.secret.is_some()) {
+                    let value = params.pointer("/answers/0/selected/0").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                    return match self.answer_secret(&sid, "", &value, false, cx) {
+                        Ok(()) => json!({"ok": true}),
+                        Err(e) => json!({"ok": false, "error": e}),
+                    };
                 }
                 if let Some(mut pq) = self.pending_questions.remove(&sid) {
                     let answers = params
@@ -8239,6 +8272,17 @@ impl MuApp {
         }
 
         self.clear_suggestions();
+        // Before anything else looks at the text: a value typed along must not end up in the chat.
+        if !crate::ui::slash_commands::has_skill_named(self.all_universal_skills(), "secret")
+            && let Some((name, value)) = crate::secrets::parse_command(&raw_text)
+        {
+            self.composer_input.update(cx, |s, cx| s.set_value("", window, cx));
+            self.open_secret_box(name, value, window, cx);
+            return;
+        }
+        if let std::borrow::Cow::Owned(clean) = crate::secrets::redact(&raw_text) {
+            raw_text = clean;
+        }
         // Resolve built-in slash commands or require a second Enter on unknown single-token `/cmd`
         // drafts (user skill named `review` wins over built-in `/review`).
         let all_skills = self.all_universal_skills();
@@ -8803,7 +8847,7 @@ impl MuApp {
 
     fn handle_agent_event_batched(
         &mut self,
-        ev: AgentEvent,
+        mut ev: AgentEvent,
         batch_now: std::time::Instant,
         cx: &mut Context<Self>,
     ) -> (bool, Option<String>) {
@@ -8819,6 +8863,7 @@ impl MuApp {
             | AgentEvent::RunCompleted { session_id, .. } => Some(session_id.clone()),
             _ => None,
         };
+        crate::secrets::redact_event(&mut ev);
         self.activity.observe(&ev, batch_now);
         let changed = self.handle_agent_event_inner(ev, cx);
         (changed, follow_sid)
@@ -9031,6 +9076,7 @@ impl MuApp {
                     } else {
                         body.push_str(&delta);
                     }
+                    crate::secrets::redact_tail(body, delta.len());
                     first_visible_text = is_active && was_blank && !body.trim().is_empty();
                 }
                 if first_visible_text {
@@ -9077,6 +9123,7 @@ impl MuApp {
                     if let Some(d) = delta {
                         if thought_text.len() < 24_000 {
                             thought_text.push_str(&d);
+                            crate::secrets::redact_tail(thought_text, d.len());
                         }
                     }
                 }
@@ -9477,12 +9524,16 @@ impl MuApp {
                                 items,
                                 active_idx: 0,
                                 reply: sender,
+                                secret: None,
                             },
                         );
                         if self.config.safety.desktop_notifications {
                             notify::send_desktop_notification("Question from an agent", &first_q, &asked_sid);
                         }
                     }
+                } else if action.trim().eq_ignore_ascii_case("ask_secret") {
+                    let sender = reply.lock().ok().and_then(|mut g| g.take());
+                    self.ask_secret_control(session_id, &params, sender, cx);
                 } else if action.eq_ignore_ascii_case("dispatch_workers") {
                     self.dispatch_workers_control(&session_id, &params, reply);
                 } else if action.trim().eq_ignore_ascii_case("stop_worker") {
@@ -17406,6 +17457,9 @@ impl MuApp {
         let total = pq.items.len();
         let cur = pq.active_idx.min(total.saturating_sub(1));
         let item = pq.items.get(cur)?;
+        if let Some(name) = &pq.secret {
+            return Some(self.render_secret_card(name, &item.question, cx));
+        }
         let p = self.palette();
         let multi = item.multi_select;
         let q_text = item.question.clone();
@@ -25077,8 +25131,12 @@ impl Render for MuApp {
         self.sync_composer_placeholder(window, cx);
         self.expire_status_notice(cx);
         if std::mem::take(&mut self.question_other_dirty) {
-            self.question_other_input
-                .update(cx, |s, cx| s.set_value("", window, cx));
+            for input in [&self.question_other_input, &self.secret_name_input, &self.secret_value_input] {
+                input.update(cx, |s, cx| s.set_value("", window, cx));
+            }
+            // The eye may have left it readable.
+            self.secret_value_input.update(cx, |s, cx| s.set_masked(true, window, cx));
+            self.secret_keep = false;
         }
         // Any path that changed the active session (click, remote, create, fork, delete,
         // automation) is reconciled here, after the event, with the composer draft.

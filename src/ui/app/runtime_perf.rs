@@ -1195,6 +1195,9 @@ pub(super) struct PendingQuestionItemWire<'a> {
     /// Parallel to `options`; may be empty.
     descriptions: &'a [String],
     recommended: Option<usize>,
+    /// The answer is a key or password: the phone hides what is typed.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    secret: bool,
 }
 
 impl PendingQuestionItemWire<'_> {
@@ -1244,6 +1247,7 @@ pub(super) fn question_wire(pq: &PendingQuestion) -> PendingQuestionWire<'_> {
                     header: &it.header,
                     descriptions: &it.descriptions,
                     recommended: it.recommended,
+                    secret: pq.secret.is_some(),
                 };
                 // "Choose another folder…" opens a dialog on the desktop, so a phone is not
                 // offered it. Answers go by text, so the rest still match.
@@ -2529,6 +2533,7 @@ mod tests {
             }],
             active_idx: 0,
             reply: None,
+            secret: None,
         };
         let quotas = ProviderQuotas {
             xai: None,

@@ -26,6 +26,7 @@ mod remote;
 mod report_pdf;
 mod research;
 mod scheduler;
+mod secrets;
 mod storage;
 mod ui;
 mod video;

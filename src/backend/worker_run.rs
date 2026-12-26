@@ -534,10 +534,12 @@ async fn one_worker(
 
     let brief = if node.brief.trim().is_empty() { String::new() } else { format!("Role brief: {}.\n", node.brief.trim()) };
     let prompt = format!(
-        "{}You are Mu parallel worker #{} acting as '{}' (sandbox={}).\n{brief}\
+        "{}{}You are Mu parallel worker #{} acting as '{}' (sandbox={}).\n{brief}\
         [HARD RULE — STRICT TASK SCOPE] Do ONLY what you are explicitly tasked to do within your assigned role ('{}'). Do NOT expand scope, do NOT touch unrelated files, and do NOT take over another role's responsibilities unless something genuinely goes wrong that blocks your assigned task and there is no other way forward (if so, state the blocker explicitly). If the task is unclear or needs a decision it does not make for you, do not guess: stop and report the question back.\n\
         {}{}{}Complete this subtask concisely and report exact file paths and concrete results:\n\n{}",
         browser_note(node, &crew.config, sid),
+        // A read-only worker may not run the helper.
+        if node.sandbox == crate::model::SandboxMode::ReadOnly { String::new() } else { crate::secrets::note(sid) },
         i + 1,
         node.role,
         node.sandbox.label(),
